@@ -2,11 +2,14 @@ package com.newsrx.mcpplugin.tools
 
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 import com.fasterxml.jackson.databind.node.ObjectNode
-import com.newsrx.mcpplugin.mcp.ToolDef
-import gitbucket.core.model.{Account, Issue, IssueAssignee, IssueComment, Label, Milestone, Priority}
-import gitbucket.core.service.{AccountService, IssuesService, LabelsService, MilestonesService, PrioritiesService, RepositoryService}
+import com.newsrx.mcpplugin.mcp.{ToolAuthorizationException, ToolDef}
+import gitbucket.core.model.{Account, CustomField, Issue, IssueAssignee, IssueComment, IssueCustomField, Label, Milestone, Priority}
+import gitbucket.core.service.{AccountService, CustomFieldsService, IssuesService, LabelsService, MilestonesService, PrioritiesService, RepositoryService}
 import gitbucket.core.service.IssuesService.IssueSearchCondition
 import javax.servlet.http.HttpServletRequest
+import java.time.LocalDate
+import java.time.format.DateTimeParseException
+import scala.jdk.CollectionConverters._
 
 // ── Shared helpers ──────────────────────────────────────────────────────────
 
@@ -14,6 +17,7 @@ private[tools] trait IssueService
     extends IssuesService
     with RepositoryService
     with AccountService
+    with CustomFieldsService
     with LabelsService
     with PrioritiesService
     with MilestonesService
@@ -27,7 +31,8 @@ private[tools] object IssueJson {
       labels: Seq[Label],
       assignees: Seq[IssueAssignee],
       milestone: Option[Milestone],
-      priority: Option[Priority]
+      priority: Option[Priority],
+      customFields: Seq[(CustomField, Option[IssueCustomField])]
   ): ObjectNode = {
     val n = mapper.createObjectNode()
     n.put("number",     issue.issueId)
@@ -79,6 +84,13 @@ private[tools] object IssueJson {
     assignees.foreach(assignee => assigneeNodes.add(assignee.assigneeUserName))
     n.set[com.fasterxml.jackson.databind.node.ArrayNode]("assignees", assigneeNodes)
 
+    val customFieldNodes = mapper.createObjectNode()
+    customFields.foreach {
+      case (field, Some(value)) => customFieldNodes.put(field.fieldName, value.value)
+      case (field, None)        => customFieldNodes.putNull(field.fieldName)
+    }
+    n.set[ObjectNode]("custom_fields", customFieldNodes)
+
     milestone match {
       case Some(value) =>
         val milestoneNode = mapper.createObjectNode()
@@ -120,11 +132,63 @@ private[tools] object IssueJson {
   }
 }
 
+private[tools] object IssueCustomFieldValues {
+  def requested(args: JsonNode): Seq[(String, String)] = {
+    val customFields = Option(args.get("custom_fields"))
+      .filter(_.isObject)
+      .getOrElse(throw new IllegalArgumentException("custom_fields must be an object"))
+    val fields = customFields.fieldNames().asScala.toSeq.map { name =>
+      val value = customFields.get(name)
+      if (name.isEmpty) {
+        throw new IllegalArgumentException("custom field names must not be empty")
+      }
+      if (value == null || !value.isTextual) {
+        throw new IllegalArgumentException(s"value for custom field '$name' must be a string")
+      }
+      name -> value.asText()
+    }
+    if (fields.isEmpty) {
+      throw new IllegalArgumentException("custom_fields must contain at least one field")
+    }
+    fields
+  }
+
+  def validate(field: CustomField, value: String): Option[String] = {
+    if (value.length > 200) {
+      Some(s"custom field '${field.fieldName}' must not exceed 200 characters")
+    } else if (value.isEmpty) {
+      None
+    } else {
+      field.fieldType match {
+        case "long" =>
+          if (value.toLongOption.isDefined) None else Some(s"custom field '${field.fieldName}' must be an integer")
+        case "double" =>
+          if (value.toDoubleOption.isDefined) None else Some(s"custom field '${field.fieldName}' must be a number")
+        case "string" => None
+        case "date" =>
+          try {
+            LocalDate.parse(value)
+            None
+          } catch {
+            case _: DateTimeParseException =>
+              Some(s"custom field '${field.fieldName}' must use the YYYY-MM-DD date format")
+          }
+        case "enum" =>
+          val options = field.constraints.toSeq.flatMap(_.split(",", -1).map(_.trim)).filter(_.nonEmpty)
+          if (options.contains(value)) None
+          else Some(s"custom field '${field.fieldName}' must be one of: ${options.mkString(", ")}")
+        case fieldType =>
+          Some(s"custom field '${field.fieldName}' has unsupported type '$fieldType'")
+      }
+    }
+  }
+}
+
 // ── list_issues ─────────────────────────────────────────────────────────────
 
 class ListIssuesTool extends ToolDef with IssueService {
   val name        = "list_issues"
-  val description = "List issues with comments and related metadata (excludes pull requests)"
+  val description = "List issues with comments, custom fields, and related metadata (excludes pull requests)"
 
   def inputSchema(mapper: ObjectMapper) = objectSchema(
     mapper,
@@ -162,7 +226,8 @@ class ListIssuesTool extends ToolDef with IssueService {
           getIssueLabels(owner, repo, issue.issueId),
           getIssueAssignees(owner, repo, issue.issueId),
           issue.milestoneId.flatMap(id => getMilestone(owner, repo, id)),
-          issue.priorityId.flatMap(id => getPriority(owner, repo, id))
+          issue.priorityId.flatMap(id => getPriority(owner, repo, id)),
+          getCustomFieldsWithValue(owner, repo, issue.issueId)
         ))
       }
     }
@@ -178,7 +243,7 @@ class ListIssuesTool extends ToolDef with IssueService {
 
 class GetIssueTool extends ToolDef with IssueService {
   val name        = "get_issue"
-  val description = "Get all issue fields, comments, and related metadata"
+  val description = "Get all issue fields, including custom fields, comments, and related metadata"
 
   def inputSchema(mapper: ObjectMapper) = objectSchema(
     mapper,
@@ -206,9 +271,96 @@ class GetIssueTool extends ToolDef with IssueService {
           getIssueLabels(owner, repo, issue.issueId),
           getIssueAssignees(owner, repo, issue.issueId),
           issue.milestoneId.flatMap(id => getMilestone(owner, repo, id)),
-          issue.priorityId.flatMap(id => getPriority(owner, repo, id))
+          issue.priorityId.flatMap(id => getPriority(owner, repo, id)),
+          getCustomFieldsWithValue(owner, repo, issue.issueId)
         )
         jsonContent(mapper, node)
+    }
+  }
+}
+
+// ── update_issue_custom_fields ──────────────────────────────────────────────
+
+class UpdateIssueCustomFieldsTool extends ToolDef with IssueService {
+  val name        = "update_issue_custom_fields"
+  val description = "Update one or more custom field values on a GitBucket issue"
+
+  def inputSchema(mapper: ObjectMapper) = {
+    val customFieldsNode = mapper.createObjectNode()
+    customFieldsNode.put("type", "object")
+    customFieldsNode.put("description", "Custom field names and string values to update")
+    val valueSchema = strNode(mapper, "Value for this custom field; use an empty string to clear it")
+    customFieldsNode.set[ObjectNode]("additionalProperties", valueSchema)
+
+    objectSchema(
+      mapper,
+      required = Seq("owner", "repo", "issue_number", "custom_fields"),
+      "owner"         -> strNode(mapper, "Repository owner"),
+      "repo"          -> strNode(mapper, "Repository name"),
+      "issue_number"  -> intNode(mapper, "Issue number"),
+      "custom_fields" -> customFieldsNode
+    )
+  }
+
+  def execute(args: JsonNode, account: Account, request: HttpServletRequest, mapper: ObjectMapper): JsonNode = {
+    if (account == null) {
+      throw new ToolAuthorizationException("authentication required")
+    }
+
+    val owner       = str(args, "owner")
+    val repo        = str(args, "repo")
+    val issueNumber = int(args, "issue_number")
+    val requested   = IssueCustomFieldValues.requested(args)
+
+    implicit val session = blockingSession(request)
+
+    getRepository(owner, repo) match {
+      case None =>
+        throw new NoSuchElementException(s"repository $owner/$repo not found")
+      case Some(repository) if !isWritable(repository.repository, Some(account)) =>
+        throw new ToolAuthorizationException(s"write access denied for $owner/$repo")
+      case Some(_) =>
+    }
+
+    val issue = getIssue(owner, repo, issueNumber.toString).getOrElse(
+      throw new NoSuchElementException(s"issue #$issueNumber not found in $owner/$repo")
+    )
+    if (issue.isPullRequest) {
+      throw new IllegalArgumentException(s"issue #$issueNumber in $owner/$repo is a pull request")
+    }
+
+    val availableFields = getCustomFields(owner, repo)
+    val updates = requested.map { case (fieldName, value) =>
+      val field = availableFields.find(_.fieldName == fieldName).getOrElse(
+        throw new IllegalArgumentException(s"custom field '$fieldName' not found in $owner/$repo")
+      )
+      if (!field.enableForIssues) {
+        throw new IllegalArgumentException(s"custom field '$fieldName' is not enabled for issues")
+      }
+      IssueCustomFieldValues.validate(field, value).foreach { error =>
+        throw new IllegalArgumentException(error)
+      }
+      field -> value
+    }
+
+    try {
+      updates.foreach { case (field, value) =>
+        insertOrUpdateCustomFieldValue(field, owner, repo, issueNumber, value)
+      }
+
+      val result = mapper.createObjectNode()
+      result.put("issue_number", issueNumber)
+      val customFields = mapper.createObjectNode()
+      getCustomFieldsWithValue(owner, repo, issueNumber).foreach {
+        case (field, Some(value)) => customFields.put(field.fieldName, value.value)
+        case (field, None)        => customFields.putNull(field.fieldName)
+      }
+      result.set[ObjectNode]("custom_fields", customFields)
+      jsonContent(mapper, result)
+    } catch {
+      case e: Exception =>
+        session.conn.rollback()
+        throw e
     }
   }
 }
