@@ -43,6 +43,10 @@ shows the current configured version (`0.1.2`):
 {"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false},"prompts":{"listChanged":false}},"serverInfo":{"name":"gitbucket-mcp-plugin","version":"0.1.2"},"protocolVersion":"2025-03-26"},"id":1}
 ```
 
+The GitBucket plugin version history also drives Solidbase migrations. Keep previously released
+versions in `Plugin.scala` and append each new build version so existing installations can upgrade.
+When a release has no schema changes, its version entry can have no migration steps.
+
 The current `tools/list` response should include all 19 tools, including
 `update_issue_custom_fields`. The historical GitBucket 4.46.1 validation above confirmed a read
 (`list_repositories`) and a write (`create_issue`) against a test repository; it did not exercise

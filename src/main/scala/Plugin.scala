@@ -8,7 +8,9 @@ class Plugin extends GitBucketPlugin {
   override val pluginId    = "mcp-plugin"
   override val pluginName  = "MCP Plugin"
   override val description = "MCP (Model Context Protocol) server for GitBucket"
-  override val versions    = List(new Version(PluginVersion.value))
+  private val solidbaseVersionHistory = Seq("0.1.0", "0.1.1", "0.1.2")
+  override val versions =
+    (solidbaseVersionHistory :+ PluginVersion.value).distinct.map(version => new Version(version))
 
   override def controllers(
     registry: PluginRegistry,
