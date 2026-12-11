@@ -32,9 +32,13 @@ target/
 *.class
 *.log
 .claude/
+bin/
 
 # Package files
 *.jar
 *.war
 *.ear
 !gradle-wrapper.jar
+
+# GitHub
+.github/prompts/
