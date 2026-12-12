@@ -185,9 +185,7 @@ npx @modelcontextprotocol/inspector \
 | 4.46.0 | ✅ Supported | |
 | 4.45.0 | ✅ Supported | |
 | 4.44.0 | ✅ Supported | |
-| 4.43.0 | ✅ Supported | H2 1.x → 2.x DB migration (no plugin API change) |
-| 4.42.0 | ✅ Supported | Minimum supported version; Java 17 required |
-| < 4.42.0 | ❌ Not supported | Plugin API incompatible |
+| < 4.44.0 | ❌ Not supported | Plugin API incompatible |
 
 ## Development
 
