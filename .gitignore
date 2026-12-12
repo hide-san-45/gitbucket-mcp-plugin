@@ -23,6 +23,7 @@ __pycache__/
 *.pytest_cache/
 *.mypy_cache/
 *.venv/
+.venv/
 venv/
 env/
 .env
@@ -33,6 +34,7 @@ target/
 *.log
 .claude/
 bin/
+.bsp/
 
 # Package files
 *.jar

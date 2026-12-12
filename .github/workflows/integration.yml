@@ -17,6 +17,8 @@ jobs:
         include:
           # Java 17 × all supported GitBucket versions
           - java: '17'
+            gitbucket: '4.48.0'
+          - java: '17'
             gitbucket: '4.46.0'
           - java: '17'
             gitbucket: '4.45.0'
@@ -28,7 +30,7 @@ jobs:
             gitbucket: '4.42.0'
           # Java 21 × latest GitBucket
           - java: '21'
-            gitbucket: '4.46.0'
+            gitbucket: '4.48.0'
 
     steps:
       - uses: actions/checkout@v4
