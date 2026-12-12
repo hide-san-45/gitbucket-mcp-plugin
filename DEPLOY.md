@@ -37,10 +37,15 @@ curl -u <user>:<pass> -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}' \
   http://<host>/plugin-mcp/
 ```
-Current response shape (the server version shown below is `0.1.2`):
+The `serverInfo.version` value is generated from `version` in `build.gradle`. The response below
+shows the current configured version (`0.1.2`):
 ```json
 {"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false},"prompts":{"listChanged":false}},"serverInfo":{"name":"gitbucket-mcp-plugin","version":"0.1.2"},"protocolVersion":"2025-03-26"},"id":1}
 ```
+
+The GitBucket plugin version history also drives Solidbase migrations. Keep previously released
+versions in `Plugin.scala` and append each new build version so existing installations can upgrade.
+When a release has no schema changes, its version entry can have no migration steps.
 
 The current `tools/list` response should include all 19 tools, including
 `update_issue_custom_fields`. The historical GitBucket 4.46.1 validation above confirmed a read

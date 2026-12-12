@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'com.newsrx'
-version = '0.1.2'
+version = providers.gradleProperty('version').getOrElse('0.1.2')
 
 repositories {
     mavenCentral()
@@ -44,8 +44,16 @@ sourceSets {
     }
 }
 
+processResources {
+    inputs.property('pluginVersion', project.version)
+    filesMatching('plugin-version.properties') {
+        expand(pluginVersion: project.version)
+    }
+}
+
 test {
     useJUnit()
+    systemProperty 'configuredPluginVersion', project.version
 }
 
 shadowJar {

@@ -159,7 +159,7 @@ class MCPController
 
     val serverInfo = mapper.createObjectNode()
     serverInfo.put("name",    "gitbucket-mcp-plugin")
-    serverInfo.put("version", "0.1.2")
+    serverInfo.put("version", PluginVersion.value)
 
     root.set[ObjectNode]("capabilities", capabilities)
     root.set[ObjectNode]("serverInfo",   serverInfo)

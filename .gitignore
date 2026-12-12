@@ -23,6 +23,7 @@ __pycache__/
 *.pytest_cache/
 *.mypy_cache/
 *.venv/
+.venv/
 venv/
 env/
 .env
@@ -32,9 +33,14 @@ target/
 *.class
 *.log
 .claude/
+bin/
+.bsp/
 
 # Package files
 *.jar
 *.war
 *.ear
 !gradle-wrapper.jar
+
+# GitHub
+.github/prompts/
