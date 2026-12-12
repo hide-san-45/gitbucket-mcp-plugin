@@ -29,10 +29,12 @@ Reload took under 100ms in testing.
 curl http://<host>/plugin-mcp/health
 # {"status":"ok","protocol":"MCP","transport":"Streamable HTTP"}
 ```
+This unauthenticated endpoint only confirms that the plugin route responds; it does not verify
+credentials or MCP tool access. Use HTTPS when connecting over an untrusted network.
 
-MCP JSON-RPC handshake (Basic auth, GitBucket username + password or PAT):
+MCP JSON-RPC handshake (Basic auth; curl prompts for the password):
 ```bash
-curl -u <user>:<pass> -H "Content-Type: application/json" \
+curl -u <user> -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}' \
   http://<host>/plugin-mcp/
@@ -60,7 +62,7 @@ the field type and constraints. Only supplied fields are updated; the response i
 configured field values for the issue.
 
 ```bash
-curl -u <user>:<pass> -H "Content-Type: application/json" \
+curl -u <user> -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"update_issue_custom_fields","arguments":{"owner":"<owner>","repo":"<repo>","issue_number":42,"custom_fields":{"Status":"In Progress","Agent / Type":"assistant"}}},"id":2}' \
   http://<host>/plugin-mcp/
 ```
@@ -69,11 +71,10 @@ An empty string sets a field to an empty value; it does not delete the stored fi
 returned `custom_fields` object will contain `""` for that field.
 
 ## 5. Known gaps / things to check on the target instance
-- Auth tested here as HTTP Basic with the GitBucket account's own password (`root:root` on the test
-  instance). GitBucket's `/api/v3/user/access_tokens` endpoint returned 404 on 4.46.1 — if the prod
-  instance is on a different version, verify whether PAT creation via API works there, or just use
-  the account password / an existing PAT the same way `git` already authenticates against it.
-- GitBucket version compatibility per this plugin's own README: 4.42.0–4.48.0, Java 17 or 21. The
+- Auth tested here as HTTP Basic with the GitBucket account's own password (`root:root` only on the
+  isolated local test instance). GitBucket's `/api/v3/user/access_tokens` endpoint returned 404 on
+  4.46.1; whether a PAT works depends on the target instance's authentication setup.
+- GitBucket version compatibility per this plugin's own README: 4.44.0–4.48.0, Java 17 or 21. The
   4.46.1 test instance is inside that range.
 - Not tested: TLS termination in front of GitBucket, concurrent multi-plugin interaction beyond the
   bundled gist/emoji/notifications/pages plugins, or behavior under GitBucket's private-repo/LDAP auth
