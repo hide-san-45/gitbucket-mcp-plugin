@@ -53,7 +53,7 @@ A [GitBucket](https://github.com/gitbucket/gitbucket) plugin that embeds a [Mode
 
 ## Requirements
 
-- **GitBucket**: 4.42.0 – 4.48.0
+- **GitBucket**: 4.44.0 – 4.48.0
 - **Java**: 17 or 21 (required by GitBucket 4.42+)
 
 ## Installation
@@ -85,16 +85,34 @@ Once installed, the plugin exposes:
 | Endpoint | Purpose |
 |----------|---------|
 | `POST http://<host>/plugin-mcp/` | MCP JSON-RPC (Streamable HTTP transport) |
-| `GET  http://<host>/plugin-mcp/health` | Health check |
-| `GET  http://<host>/plugin-mcp/sse` | SSE endpoint event (for SSE-capable clients) |
+| `GET  http://<host>/plugin-mcp/health` | Unauthenticated plugin liveness check |
+| `GET  http://<host>/plugin-mcp/sse` | Legacy SSE endpoint discovery event; clients POST requests to the URL in the event |
 
-Authentication uses **HTTP Basic Auth** with your GitBucket credentials.
+MCP requests use **HTTP Basic Auth** with credentials accepted by your GitBucket instance.
+Basic authentication only Base64-encodes credentials; it does not encrypt them. Use HTTPS for
+connections beyond a trusted local machine, and use an account with only the repository permissions
+it needs. The health endpoint does not require authentication and only confirms that the plugin
+route is responding; it does not verify credentials, repository access, or MCP tool execution.
 
 ## MCP Client Configuration
 
+For each client below, replace the example host and set the `GITBUCKET_MCP_BASIC_AUTH` environment
+variable to the Base64 encoding of `username:password` (or another credential accepted by your
+GitBucket authentication setup). Keep this value private: do not commit it or a populated
+`Authorization` header to a shared configuration file. Generate the value without putting the
+password in shell history:
+
+```bash
+python3 -c 'import base64,getpass; user=input("GitBucket username: "); password=getpass.getpass("GitBucket password: "); print(base64.b64encode(f"{user}:{password}".encode()).decode())'
+```
+
+Configure the environment variable in the environment from which the client is launched. The
+printed value is still a credential; handle it as a secret. Do not use a plain `http://` URL over an
+untrusted network.
+
 ### Claude Code
 
-Add to `~/.claude.json` (or your project's `.claude/settings.json`):
+Add to `~/.claude.json` or your project's `.mcp.json`:
 
 ```json
 {
@@ -103,27 +121,43 @@ Add to `~/.claude.json` (or your project's `.claude/settings.json`):
       "type": "http",
       "url": "http://localhost:8080/plugin-mcp/",
       "headers": {
-        "Authorization": "Basic <base64(user:password)>"
+        "Authorization": "Basic ${GITBUCKET_MCP_BASIC_AUTH}"
       }
     }
   }
 }
 ```
 
-Generate the Base64 token:
-```bash
-echo -n "user:password" | base64
-```
+Claude Code supports `${NAME}` environment-variable expansion in MCP JSON. Keep credentials out of
+shared project files. See the [Claude Code MCP documentation](https://code.claude.com/docs/en/mcp)
+for configuration scopes and current setup options.
 
 ### Cursor
 
-Use the HTTP transport URL `http://localhost:8080/plugin-mcp/` with Basic auth headers, matching your client's MCP settings format.
+Create `.cursor/mcp.json` in the project or `~/.cursor/mcp.json` for a user-level configuration:
 
-### VS Code (MCP-compatible extensions)
+```json
+{
+  "mcpServers": {
+    "gitbucket": {
+      "url": "http://localhost:8080/plugin-mcp/",
+      "headers": {
+        "Authorization": "Basic ${env:GITBUCKET_MCP_BASIC_AUTH}"
+      }
+    }
+  }
+}
+```
 
-Use the HTTP transport URL `http://localhost:8080/plugin-mcp/` with Basic auth headers, matching your client's MCP settings format.
+Cursor resolves `${env:NAME}` from the environment of the client. Avoid committing a
+project-level configuration that contains a literal credential. See the
+[Cursor MCP documentation](https://docs.cursor.com/context/mcp) for current setup options.
 
-Add to your project's `.mcp.json`:
+### VS Code with GitHub Copilot
+
+Add the server from **Chat: Open Customizations** → **MCP Servers** and choose **HTTP**, or add it
+to the Copilot user configuration at `~/.copilot/mcp-config.json` (or
+`$COPILOT_HOME/mcp-config.json`):
 
 ```json
 {
@@ -132,34 +166,44 @@ Add to your project's `.mcp.json`:
       "type": "http",
       "url": "http://localhost:8080/plugin-mcp/",
       "headers": {
-        "Authorization": "Basic <base64(user:password)>"
+        "Authorization": "Basic ${GITBUCKET_MCP_BASIC_AUTH}"
       }
     }
   }
 }
 ```
+
+VS Code resolves `${NAME}` from the environment of the Copilot host. A workspace-root `.mcp.json`
+is also supported, but do not commit a literal credential in it. The deprecated
+`.vscode/mcp.json` format is not the native configuration for GitHub Copilot. See the
+[VS Code MCP documentation](https://code.visualstudio.com/docs/agent-customization/mcp-servers)
+for configuration scope and setup details.
 
 ### Manual testing with curl
 
 ```bash
 # List all tools
-curl -s -u root:root \
+# curl prompts for the password when only the username is provided.
+curl -s -u root \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","method":"tools/list","id":1}' \
   http://localhost:8080/plugin-mcp/
 
 # List issues in a repository
-curl -s -u root:root \
+curl -s -u root \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"list_issues","arguments":{"owner":"root","repo":"myrepo","state":"open"}},"id":2}' \
   http://localhost:8080/plugin-mcp/
 
 # Update custom fields on an issue
-curl -s -u root:root \
+curl -s -u root \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"update_issue_custom_fields","arguments":{"owner":"root","repo":"myrepo","issue_number":42,"custom_fields":{"Status":"In Progress","Agent / Type":"assistant"}}},"id":3}' \
   http://localhost:8080/plugin-mcp/
 ```
+
+Replace `root` with your GitBucket username. These examples use localhost; use HTTPS when connecting
+over an untrusted network.
 
 Replace the example field names with custom fields configured for the repository and enabled for
 issues. Values must be strings; numeric, date, and enum fields are checked against their configured
@@ -173,8 +217,11 @@ the current values of all configured fields for the issue. An empty string store
 npx @modelcontextprotocol/inspector \
   --transport http \
   --url http://localhost:8080/plugin-mcp/ \
-  --header "Authorization: Basic $(echo -n 'root:root' | base64)"
+  --header "Authorization: Basic ${GITBUCKET_MCP_BASIC_AUTH}"
 ```
+
+Set `GITBUCKET_MCP_BASIC_AUTH` as described above before launching the Inspector. Its command-line
+header contains the credential, so use it only in a trusted local environment.
 
 ## GitBucket Version Compatibility
 
