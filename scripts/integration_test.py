@@ -339,6 +339,22 @@ def run_all_tests(base_url: str, mcp_url: str, auth: str, fixtures: dict):
         assert "capabilities" in r, "Missing capabilities"
         assert r.get("protocolVersion") == "2025-03-26", f"Wrong protocol: {r.get('protocolVersion')}"
 
+        resp = mcp_call(mcp_url, auth, "initialize", {
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": {"name": "integration-test", "version": "0.0.1"},
+        })
+        assert_ok(resp)
+        assert resp["result"].get("protocolVersion") == "2024-11-05"
+
+        resp = mcp_call(mcp_url, auth, "initialize", {
+            "protocolVersion": "2023-01-01",
+            "capabilities": {},
+            "clientInfo": {"name": "integration-test", "version": "0.0.1"},
+        })
+        assert_ok(resp)
+        assert resp["result"].get("protocolVersion") == "2025-03-26"
+
     def test_tools_list():
         resp = mcp_call(mcp_url, auth, "tools/list")
         assert_ok(resp)

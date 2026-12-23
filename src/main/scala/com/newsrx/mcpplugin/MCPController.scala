@@ -1,7 +1,7 @@
 package com.newsrx.mcpplugin
 
 import com.fasterxml.jackson.databind.node.ObjectNode
-import com.newsrx.mcpplugin.mcp.{JsonRpc, ToolAuthorizationException, ToolRegistry}
+import com.newsrx.mcpplugin.mcp.{JsonRpc, MCPProtocol, ToolAuthorizationException, ToolRegistry}
 import com.newsrx.mcpplugin.tools.SessionSupport
 import gitbucket.core.controller.ControllerBase
 import gitbucket.core.model.Account
@@ -76,7 +76,12 @@ class MCPController
       case Right(req) =>
         req.method match {
           case "initialize" =>
-            JsonRpc.successResponse(mapper, req.id, buildCapabilities())
+            MCPProtocol.negotiate(req.params) match {
+              case Right(protocolVersion) =>
+                JsonRpc.successResponse(mapper, req.id, buildCapabilities(protocolVersion))
+              case Left(message) =>
+                JsonRpc.errorResponse(mapper, req.id, JsonRpc.InvalidParams, message)
+            }
 
           case "initialized" | "notifications/initialized" =>
             JsonRpc.successResponse(mapper, req.id, mapper.createObjectNode())
@@ -149,7 +154,7 @@ class MCPController
 
   // ── MCP capabilities ──────────────────────────────────────────────────────
 
-  private def buildCapabilities() = {
+  private def buildCapabilities(protocolVersion: String) = {
     val root         = mapper.createObjectNode()
     val capabilities = mapper.createObjectNode()
 
@@ -172,7 +177,7 @@ class MCPController
 
     root.set[ObjectNode]("capabilities", capabilities)
     root.set[ObjectNode]("serverInfo",   serverInfo)
-    root.put("protocolVersion", "2025-03-26")
+    root.put("protocolVersion", protocolVersion)
     root
   }
 

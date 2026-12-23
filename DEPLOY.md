@@ -42,7 +42,7 @@ curl -u <user> -H "Content-Type: application/json" \
 The `serverInfo.version` value is generated from `version` in `build.gradle`. The response below
 shows the current configured version (`0.1.2`):
 ```json
-{"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false},"prompts":{"listChanged":false}},"serverInfo":{"name":"gitbucket-mcp-plugin","version":"0.1.2"},"protocolVersion":"2025-03-26"},"id":1}
+{"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false},"prompts":{"listChanged":false}},"serverInfo":{"name":"gitbucket-mcp-plugin","version":"0.1.2"},"protocolVersion":"2024-11-05"},"id":1}
 ```
 
 The GitBucket plugin version history also drives Solidbase migrations. Keep previously released
