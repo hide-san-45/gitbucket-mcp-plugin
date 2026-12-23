@@ -85,6 +85,8 @@ Once installed, the plugin exposes:
 | Endpoint | Purpose |
 |----------|---------|
 | `POST http://<host>/plugin-mcp/` | MCP JSON-RPC (Streamable HTTP transport) |
+| `GET  http://<host>/plugin-mcp/` | Streamable HTTP SSE capability check; returns `405` because server-to-client SSE streams are not provided |
+| `DELETE http://<host>/plugin-mcp/` | Terminate an established MCP session |
 | `GET  http://<host>/plugin-mcp/health` | Unauthenticated plugin liveness check |
 | `GET  http://<host>/plugin-mcp/sse` | Legacy SSE endpoint discovery event; clients POST requests to the URL in the event |
 
@@ -204,6 +206,24 @@ curl -s -u root \
 
 Replace `root` with your GitBucket username. These examples use localhost; use HTTPS when connecting
 over an untrusted network.
+
+After a successful `initialize` request, the server returns `Mcp-Session-Id`. Send that header on
+later JSON-RPC requests and notifications. Requests with a missing, unknown, or expired session ID
+are rejected. Inactivity expires sessions after 30 minutes. The server supports client-initiated
+termination with `DELETE` and the session header:
+
+```bash
+curl -i -s -u root \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"curl","version":"1"}},"id":1}' \
+  http://localhost:8080/plugin-mcp/
+
+curl -i -s -u root \
+  -X DELETE \
+  -H "Mcp-Session-Id: <session-id-from-initialize>" \
+  http://localhost:8080/plugin-mcp/
+```
 
 Replace the example field names with custom fields configured for the repository and enabled for
 issues. Values must be strings; numeric, date, and enum fields are checked against their configured
