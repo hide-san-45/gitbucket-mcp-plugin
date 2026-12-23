@@ -56,12 +56,22 @@ class MCPController
   private def handleJsonRpc(account: Account): String = {
     val body = request.body
     if (body.isEmpty) {
-      return JsonRpc.errorResponse(mapper, None, JsonRpc.InvalidRequest, "empty request body")
+      return JsonRpc.errorResponse(mapper, None, JsonRpc.ParseError, "empty request body")
     }
 
     JsonRpc.parseRequest(mapper, body) match {
       case Left(err) =>
-        JsonRpc.errorResponse(mapper, None, JsonRpc.ParseError, err)
+        val code = if (JsonRpc.isValidJson(mapper, body)) JsonRpc.InvalidRequest else JsonRpc.ParseError
+        JsonRpc.errorResponse(mapper, None, code, err)
+
+      case Right(req) if req.isNotification =>
+        response.setStatus(202)
+        req.method match {
+          case "tools/call" =>
+            handleToolCall(account, req)
+            ""
+          case _ => ""
+        }
 
       case Right(req) =>
         req.method match {
@@ -69,7 +79,6 @@ class MCPController
             JsonRpc.successResponse(mapper, req.id, buildCapabilities())
 
           case "initialized" | "notifications/initialized" =>
-            // Notification — no response needed; send empty result
             JsonRpc.successResponse(mapper, req.id, mapper.createObjectNode())
 
           case "ping" =>
