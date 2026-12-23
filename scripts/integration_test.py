@@ -267,6 +267,15 @@ def mcp_call(mcp_url: str, auth: str, method: str, params: dict = None) -> dict:
         return {"error": {"code": -1, "message": str(e)}}
 
 
+def mcp_notify(mcp_url: str, auth: str, method: str, params: dict = None) -> tuple[int, str]:
+    payload = json.dumps({
+        "jsonrpc": "2.0",
+        "method": method,
+        "params": params or {},
+    })
+    return http_post(mcp_url, payload, auth=auth)
+
+
 def tool_call(mcp_url: str, auth: str, name: str, arguments: dict = None) -> dict:
     return mcp_call(mcp_url, auth, "tools/call", {
         "name": name,
@@ -354,6 +363,16 @@ def run_all_tests(base_url: str, mcp_url: str, auth: str, fixtures: dict):
         })
         assert_ok(resp)
         assert resp["result"].get("protocolVersion") == "2025-03-26"
+
+        code, _ = mcp_notify(mcp_url, auth, "notifications/initialized", {})
+        assert code == 202, f"Initialized notification failed: HTTP {code}"
+
+        resp = mcp_call(mcp_url, auth, "initialize", {
+            "capabilities": {},
+            "clientInfo": {"name": "integration-test", "version": "0.0.1"},
+        })
+        assert "error" in resp
+        assert resp["error"].get("code") == -32602
 
     def test_tools_list():
         resp = mcp_call(mcp_url, auth, "tools/list")

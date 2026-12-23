@@ -8,7 +8,13 @@ import gitbucket.core.model.Account
 import gitbucket.core.service.{AccountService, RepositoryService, SystemSettingsService}
 import gitbucket.core.servlet.Database
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import javax.servlet.http.HttpServletResponse
+
+object MCPController {
+  case class SessionState(var protocolVersion: String, var initialized: Boolean)
+  val sessions = new ConcurrentHashMap[String, SessionState]()
+}
 
 class MCPController
     extends ControllerBase
@@ -53,7 +59,46 @@ class MCPController
 
   // ── JSON-RPC dispatch ─────────────────────────────────────────────────────
 
+  private def sessionKey(): String = {
+    Option(request.getHeader("Authorization")).getOrElse(
+      s"anonymous:${Option(request.getRemoteAddr).getOrElse("unknown")}"
+    )
+  }
+
+  private def getOrCreateSessionState(): MCPController.SessionState = {
+    MCPController.sessions.computeIfAbsent(
+      sessionKey(),
+      _ => MCPController.SessionState("", false)
+    )
+  }
+
+  private def isInitialized(): Boolean = {
+    Option(MCPController.sessions.get(sessionKey())).exists(_.initialized)
+  }
+
+  private def isInitializeRequest(body: String): Boolean =
+    try {
+      val node = mapper.readTree(body)
+      node.isObject && node.path("method").asText("") == "initialize"
+    } catch {
+      case _: Exception => false
+    }
+
   private def handleJsonRpc(account: Account): String = {
+    val headerVersion = Option(request.getHeader("MCP-Protocol-Version"))
+    headerVersion.foreach { version =>
+      if (!MCPProtocol.SupportedVersions.contains(version)) {
+        response.setStatus(HttpServletResponse.SC_BAD_REQUEST)
+        return JsonRpc.errorResponse(mapper, None, JsonRpc.InvalidParams, s"unsupported MCP-Protocol-Version: $version")
+      }
+      Option(MCPController.sessions.get(sessionKey())).foreach { state =>
+        if (state.protocolVersion != version) {
+          response.setStatus(HttpServletResponse.SC_BAD_REQUEST)
+          return JsonRpc.errorResponse(mapper, None, JsonRpc.InvalidParams, s"MCP-Protocol-Version '$version' does not match negotiated version '${state.protocolVersion}'")
+        }
+      }
+    }
+
     val body = request.body
     if (body.isEmpty) {
       return JsonRpc.errorResponse(mapper, None, JsonRpc.ParseError, "empty request body")
@@ -61,15 +106,28 @@ class MCPController
 
     JsonRpc.parseRequest(mapper, body) match {
       case Left(err) =>
-        val code = if (JsonRpc.isValidJson(mapper, body)) JsonRpc.InvalidRequest else JsonRpc.ParseError
-        JsonRpc.errorResponse(mapper, None, code, err)
+        if (!JsonRpc.isValidJson(mapper, body))
+          JsonRpc.errorResponse(mapper, None, JsonRpc.ParseError, err)
+        else if (isInitializeRequest(body))
+          JsonRpc.errorResponse(mapper, None, JsonRpc.InvalidParams, err)
+        else
+          JsonRpc.errorResponse(mapper, None, JsonRpc.InvalidRequest, err)
 
       case Right(req) if req.isNotification =>
         response.setStatus(202)
         req.method match {
-          case "tools/call" =>
-            handleToolCall(account, req)
+          case "notifications/initialized" | "initialized" =>
+            Option(MCPController.sessions.get(sessionKey())).foreach { state =>
+              if (state.protocolVersion.nonEmpty) state.initialized = true
+            }
             ""
+          case "tools/call" =>
+            if (!isInitialized()) {
+              JsonRpc.errorResponse(mapper, req.id, JsonRpc.InvalidRequest, "initialization has not completed")
+            } else {
+              handleToolCall(account, req)
+              ""
+            }
           case _ => ""
         }
 
@@ -78,34 +136,63 @@ class MCPController
           case "initialize" =>
             MCPProtocol.negotiate(req.params) match {
               case Right(protocolVersion) =>
+                headerVersion.foreach { version =>
+                  if (version != protocolVersion) {
+                    response.setStatus(HttpServletResponse.SC_BAD_REQUEST)
+                    return JsonRpc.errorResponse(mapper, req.id, JsonRpc.InvalidParams, s"MCP-Protocol-Version '$version' does not match negotiated version '$protocolVersion'")
+                  }
+                }
+                val state = getOrCreateSessionState()
+                state.protocolVersion = protocolVersion
+                state.initialized = false
                 JsonRpc.successResponse(mapper, req.id, buildCapabilities(protocolVersion))
               case Left(message) =>
                 JsonRpc.errorResponse(mapper, req.id, JsonRpc.InvalidParams, message)
             }
 
           case "initialized" | "notifications/initialized" =>
-            JsonRpc.successResponse(mapper, req.id, mapper.createObjectNode())
+            Option(MCPController.sessions.get(sessionKey())) match {
+              case Some(state) if state.protocolVersion.nonEmpty =>
+                state.initialized = true
+                JsonRpc.successResponse(mapper, req.id, mapper.createObjectNode())
+              case _ =>
+                JsonRpc.errorResponse(mapper, req.id, JsonRpc.InvalidRequest, "initialize request has not completed")
+            }
 
           case "ping" =>
             JsonRpc.successResponse(mapper, req.id, mapper.createObjectNode())
 
           case "tools/list" =>
-            JsonRpc.successResponse(mapper, req.id, ToolRegistry.listResult(mapper))
+            if (!isInitialized())
+              JsonRpc.errorResponse(mapper, req.id, JsonRpc.InvalidRequest, "initialization has not completed")
+            else
+              JsonRpc.successResponse(mapper, req.id, ToolRegistry.listResult(mapper))
 
           case "tools/call" =>
-            handleToolCall(account, req)
+            if (!isInitialized())
+              JsonRpc.errorResponse(mapper, req.id, JsonRpc.InvalidRequest, "initialization has not completed")
+            else
+              handleToolCall(account, req)
 
           case "resources/list" =>
-            // Resources not implemented — return empty list
-            val root = mapper.createObjectNode()
-            root.set[ObjectNode]("resources", mapper.createArrayNode())
-            JsonRpc.successResponse(mapper, req.id, root)
+            if (!isInitialized())
+              JsonRpc.errorResponse(mapper, req.id, JsonRpc.InvalidRequest, "initialization has not completed")
+            else {
+              // Resources not implemented — return empty list
+              val root = mapper.createObjectNode()
+              root.set[ObjectNode]("resources", mapper.createArrayNode())
+              JsonRpc.successResponse(mapper, req.id, root)
+            }
 
           case "prompts/list" =>
-            // Prompts not implemented — return empty list
-            val root = mapper.createObjectNode()
-            root.set[ObjectNode]("prompts", mapper.createArrayNode())
-            JsonRpc.successResponse(mapper, req.id, root)
+            if (!isInitialized())
+              JsonRpc.errorResponse(mapper, req.id, JsonRpc.InvalidRequest, "initialization has not completed")
+            else {
+              // Prompts not implemented — return empty list
+              val root = mapper.createObjectNode()
+              root.set[ObjectNode]("prompts", mapper.createArrayNode())
+              JsonRpc.successResponse(mapper, req.id, root)
+            }
 
           case unknown =>
             JsonRpc.errorResponse(

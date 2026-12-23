@@ -11,14 +11,32 @@ object MCPProtocol {
       case None => Left("missing initialize params")
       case Some(paramsNode) if !paramsNode.isObject => Left("initialize params must be an object")
       case Some(paramsNode) =>
-        val versionNode = paramsNode.get("protocolVersion")
-        if (versionNode == null) Left("missing 'protocolVersion'")
-        else if (!versionNode.isTextual || versionNode.asText().isEmpty)
+        val protocolVersionNode = paramsNode.get("protocolVersion")
+        if (protocolVersionNode == null) Left("missing 'protocolVersion'")
+        else if (!protocolVersionNode.isTextual || protocolVersionNode.asText().isEmpty)
           Left("invalid 'protocolVersion'")
         else {
-          val requested = versionNode.asText()
-          if (SupportedVersions.contains(requested)) Right(requested)
-          else Right(LatestVersion)
+          val capabilitiesNode = paramsNode.get("capabilities")
+          if (capabilitiesNode == null) Left("missing 'capabilities'")
+          else if (!capabilitiesNode.isObject) Left("invalid 'capabilities'")
+          else {
+            val clientInfoNode = paramsNode.get("clientInfo")
+            if (clientInfoNode == null) Left("missing 'clientInfo'")
+            else if (!clientInfoNode.isObject) Left("invalid 'clientInfo'")
+            else {
+              val nameNode = clientInfoNode.get("name")
+              val versionNode = clientInfoNode.get("version")
+              if (nameNode == null || !nameNode.isTextual || nameNode.asText().isEmpty)
+                Left("invalid 'clientInfo.name'")
+              else if (versionNode == null || !versionNode.isTextual || versionNode.asText().isEmpty)
+                Left("invalid 'clientInfo.version'")
+              else {
+                val requested = protocolVersionNode.asText()
+                if (SupportedVersions.contains(requested)) Right(requested)
+                else Right(LatestVersion)
+              }
+            }
+          }
         }
     }
   }
