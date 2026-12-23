@@ -36,11 +36,24 @@ class JsonRpcSpec extends AnyFunSuite with Matchers {
     }
   }
 
-  test("parseRequest accepts null id (notification)") {
+  test("parseRequest distinguishes a notification without id") {
+    val body = """{"jsonrpc":"2.0","method":"notifications/initialized"}"""
+    JsonRpc.parseRequest(mapper, body) match {
+      case Right(req) =>
+        req.method shouldBe "notifications/initialized"
+        req.id shouldBe None
+        req.isNotification shouldBe true
+      case Left(err) => fail(s"unexpected error: $err")
+    }
+  }
+
+  test("parseRequest treats an explicit null id as a request") {
     val body = """{"jsonrpc":"2.0","method":"initialized","id":null}"""
     JsonRpc.parseRequest(mapper, body) match {
       case Right(req) =>
         req.method shouldBe "initialized"
+        req.id.exists(_.isNull) shouldBe true
+        req.isNotification shouldBe false
       case Left(err) => fail(s"unexpected error: $err")
     }
   }
@@ -55,6 +68,21 @@ class JsonRpcSpec extends AnyFunSuite with Matchers {
     JsonRpc.parseRequest(mapper, body) shouldBe a[Left[_, _]]
   }
 
+  test("parseRequest rejects a non-string method") {
+    val body = """{"jsonrpc":"2.0","method":42,"id":1}"""
+    JsonRpc.parseRequest(mapper, body) shouldBe a[Left[_, _]]
+  }
+
+  test("parseRequest rejects an object or array id") {
+    JsonRpc.parseRequest(mapper, """{"jsonrpc":"2.0","method":"ping","id":{"bad":true}}""") shouldBe a[Left[_, _]]
+    JsonRpc.parseRequest(mapper, """{"jsonrpc":"2.0","method":"ping","id":[1]}""") shouldBe a[Left[_, _]]
+  }
+
+  test("parseRequest rejects scalar or null params") {
+    JsonRpc.parseRequest(mapper, """{"jsonrpc":"2.0","method":"ping","params":42,"id":1}""") shouldBe a[Left[_, _]]
+    JsonRpc.parseRequest(mapper, """{"jsonrpc":"2.0","method":"ping","params":null,"id":1}""") shouldBe a[Left[_, _]]
+  }
+
   test("parseRequest returns Left for invalid JSON") {
     JsonRpc.parseRequest(mapper, "{not-json}") shouldBe a[Left[_, _]]
   }
@@ -65,6 +93,14 @@ class JsonRpcSpec extends AnyFunSuite with Matchers {
 
   test("parseRequest returns Left for empty body") {
     JsonRpc.parseRequest(mapper, "") shouldBe a[Left[_, _]]
+  }
+
+  test("isValidJson accepts a valid JSON object") {
+    JsonRpc.isValidJson(mapper, """{"jsonrpc":"2.0","method":"ping"}""") shouldBe true
+  }
+
+  test("isValidJson rejects malformed JSON") {
+    JsonRpc.isValidJson(mapper, "{not-json}") shouldBe false
   }
 
   // ── successResponse ──────────────────────────────────────────────────────

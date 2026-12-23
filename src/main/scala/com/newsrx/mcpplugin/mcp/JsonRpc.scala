@@ -19,7 +19,8 @@ object JsonRpc {
   case class Request(
     method: String,
     params: Option[JsonNode],
-    id: Option[JsonNode]
+    id: Option[JsonNode],
+    isNotification: Boolean
   )
 
   /** Parse a JSON-RPC request body. Returns Left(errorMessage) on failure. */
@@ -29,13 +30,33 @@ object JsonRpc {
       if (!node.isObject) return Left("request must be a JSON object")
       val jsonrpc = node.path("jsonrpc").asText("")
       if (jsonrpc != "2.0") return Left(s"unsupported jsonrpc version: $jsonrpc")
-      val method = node.path("method").asText("")
+      val methodNode = node.get("method")
+      if (methodNode == null || !methodNode.isTextual) return Left("missing or invalid 'method'")
+      val method = methodNode.asText()
       if (method.isEmpty) return Left("missing or empty 'method'")
+      if (node.has("id")) {
+        val id = node.get("id")
+        if (!id.isNull && !id.isTextual && !id.isIntegralNumber && !id.isFloatingPointNumber)
+          return Left("invalid 'id'")
+      }
+      if (node.has("params")) {
+        val params = node.get("params")
+        if (params == null || params.isNull || (!params.isObject && !params.isArray))
+          return Left("invalid 'params'")
+      }
       val params = Option(node.get("params")).filterNot(_.isNull)
-      val id     = Option(node.get("id"))
-      Right(Request(method, params, id))
+      val isNotification = !node.has("id")
+      val id = if (isNotification) None else Option(node.get("id"))
+      Right(Request(method, params, id, isNotification))
     } catch {
       case e: Exception => Left(e.getMessage)
+    }
+
+  def isValidJson(mapper: ObjectMapper, body: String): Boolean =
+    try {
+      mapper.readTree(body) != null
+    } catch {
+      case _: Exception => false
     }
 
   def successResponse(mapper: ObjectMapper, id: Option[JsonNode], result: JsonNode): String = {
