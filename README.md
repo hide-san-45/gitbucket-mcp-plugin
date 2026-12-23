@@ -103,7 +103,7 @@ GitBucket authentication setup). Keep this value private: do not commit it or a 
 password in shell history:
 
 ```bash
-python3 -c 'import base64,getpass; user=input("GitBucket username: "); password=getpass.getpass("GitBucket password: "); print(base64.b64encode(f"{user}:{password}".encode()).decode())'
+python3 -c 'import base64, getpass; user = input("GitBucket username: "); password = getpass.getpass("GitBucket password: "); print(base64.b64encode(f"{user}:{password}".encode()).decode())'
 ```
 
 Configure the environment variable in the environment from which the client is launched. The
