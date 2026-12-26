@@ -66,13 +66,13 @@ class GetMilestoneTool extends ToolDef with MilestoneService {
     required = Seq("owner", "repo", "number"),
     "owner"  -> strNode(mapper, "Repository owner"),
     "repo"   -> strNode(mapper, "Repository name"),
-    "number" -> intNode(mapper, "Milestone number")
+    "number" -> positiveIntNode(mapper, "Milestone number")
   )
 
   def execute(args: JsonNode, account: Account, request: HttpServletRequest, mapper: ObjectMapper): JsonNode = {
     val owner = str(args, "owner")
     val repo = str(args, "repo")
-    val number = int(args, "number")
+    val number = positiveInt(args, "number")
     require(number > 0, "number must be positive")
 
     implicit val session = blockingSession(request)
@@ -167,7 +167,7 @@ class UpdateMilestoneTool extends ToolDef with MilestoneService {
     required = Seq("owner", "repo", "number"),
     "owner"       -> strNode(mapper, "Repository owner"),
     "repo"        -> strNode(mapper, "Repository name"),
-    "number"      -> intNode(mapper, "Milestone number"),
+    "number"      -> positiveIntNode(mapper, "Milestone number"),
     "title"       -> strNode(mapper, "New milestone title"),
     "description" -> strNode(mapper, "New description; an empty string clears it"),
     "due_date"    -> strNode(mapper, "New ISO-8601 date or timestamp; an empty string clears it"),
@@ -177,7 +177,7 @@ class UpdateMilestoneTool extends ToolDef with MilestoneService {
   def execute(args: JsonNode, account: Account, request: HttpServletRequest, mapper: ObjectMapper): JsonNode = {
     val owner = str(args, "owner")
     val repo = str(args, "repo")
-    val number = int(args, "number")
+    val number = positiveInt(args, "number")
     require(number > 0, "number must be positive")
 
     val state = strOpt(args, "state")

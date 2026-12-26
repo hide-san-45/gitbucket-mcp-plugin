@@ -290,6 +290,22 @@ persisted values are checked through `get_issue`), and reports a pass/fail summa
 temporary repository after the run, so the configured GitBucket user must be able to create and
 delete repositories.
 
+### Boundary value specification
+
+The MCP integration API defines the following boundary values:
+
+| Parameter or value | Boundary | Behavior |
+|---|---|---|
+| `list_issues.limit` / `list_pull_requests.limit` | Default `30`; minimum `1`; maximum `100` | A value from `1` through `100` is used. Values above `100` are capped at `100`; `0`, negative values, or non-integer values are rejected. |
+| Resource `number` / `issue_number` | Minimum `1` | Issue, pull request, and milestone numbers must be positive integers. |
+| Custom-field string value | Minimum `0`; maximum `200` characters | An empty string clears/stores an empty value. Values of `1` through `200` characters are accepted; values above `200` characters are rejected. |
+| Milestone title | Minimum `1` non-whitespace character | Empty or whitespace-only titles are rejected. |
+| Milestone `due_date` | ISO-8601 date or timestamp | `YYYY-MM-DD` and ISO-8601 timestamps are accepted; malformed values are rejected. An empty string clears the date. |
+| Issue/PR/milestone state | Enumerated values | Issue and PR states are `open`, `closed`, or `all` where supported. Milestone update state is `open` or `closed`. |
+
+The integration suite tests the lower and upper boundaries, the first value outside the limits,
+empty values, and positive/invalid resource numbers.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).

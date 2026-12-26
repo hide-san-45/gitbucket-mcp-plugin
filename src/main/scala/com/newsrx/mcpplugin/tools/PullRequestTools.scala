@@ -60,14 +60,16 @@ class ListPullRequestsTool extends ToolDef with PrService {
     "owner" -> strNode(mapper, "Repository owner (user or organization)"),
     "repo"  -> strNode(mapper, "Repository name"),
     "state" -> strEnum(mapper, "Filter by state (default: open)", "open", "closed", "all"),
-    "limit" -> intNode(mapper, "Maximum number of results (default: 30, max: 100)")
+    "limit" -> boundedIntNode(mapper, "Maximum number of results (default: 30, minimum: 1, maximum: 100)", 1, 100)
   )
 
   def execute(args: JsonNode, account: Account, request: HttpServletRequest, mapper: ObjectMapper): JsonNode = {
     val owner = str(args, "owner")
     val repo  = str(args, "repo")
     val state = strOpt(args, "state").getOrElse("open")
-    val limit = math.min(intOpt(args, "limit", 30), 100)
+    val limit = intOpt(args, "limit", 30)
+    require(limit >= 1, "limit must be at least 1")
+    val effectiveLimit = math.min(limit, 100)
 
     implicit val session = blockingSession(request)
     requireRepositoryRead(owner, repo, account)
@@ -79,7 +81,7 @@ class ListPullRequestsTool extends ToolDef with PrService {
       visibility = None, groups = Set.empty, others = Nil
     )
 
-    val prs = searchPullRequestByApi(condition, 0, limit, (owner, repo))
+    val prs = searchPullRequestByApi(condition, 0, effectiveLimit, (owner, repo))
     val arr = mapper.createArrayNode()
     prs.foreach { t =>
       arr.add(PrJson.prNode(mapper, t._1, t._4))
@@ -103,13 +105,13 @@ class GetPullRequestTool extends ToolDef with PrService {
     required = Seq("owner", "repo", "number"),
     "owner"  -> strNode(mapper, "Repository owner"),
     "repo"   -> strNode(mapper, "Repository name"),
-    "number" -> intNode(mapper, "Pull request number")
+    "number" -> positiveIntNode(mapper, "Pull request number")
   )
 
   def execute(args: JsonNode, account: Account, request: HttpServletRequest, mapper: ObjectMapper): JsonNode = {
     val owner  = str(args, "owner")
     val repo   = str(args, "repo")
-    val number = int(args, "number")
+    val number = positiveInt(args, "number")
 
     implicit val session = blockingSession(request)
     requireRepositoryRead(owner, repo, account)
@@ -136,14 +138,14 @@ class AddPrCommentTool extends ToolDef with PrService {
     required = Seq("owner", "repo", "number", "body"),
     "owner"  -> strNode(mapper, "Repository owner"),
     "repo"   -> strNode(mapper, "Repository name"),
-    "number" -> intNode(mapper, "Pull request number"),
+    "number" -> positiveIntNode(mapper, "Pull request number"),
     "body"   -> strNode(mapper, "Comment text (Markdown supported)")
   )
 
   def execute(args: JsonNode, account: Account, request: HttpServletRequest, mapper: ObjectMapper): JsonNode = {
     val owner  = str(args, "owner")
     val repo   = str(args, "repo")
-    val number = int(args, "number")
+    val number = positiveInt(args, "number")
     val body   = str(args, "body")
 
     implicit val session = blockingSession(request)
@@ -175,14 +177,14 @@ class ClosePullRequestTool extends ToolDef with PrService {
     required = Seq("owner", "repo", "number"),
     "owner"  -> strNode(mapper, "Repository owner"),
     "repo"   -> strNode(mapper, "Repository name"),
-    "number" -> intNode(mapper, "Pull request number"),
+    "number" -> positiveIntNode(mapper, "Pull request number"),
     "reason" -> strNode(mapper, "Optional comment to post when closing")
   )
 
   def execute(args: JsonNode, account: Account, request: HttpServletRequest, mapper: ObjectMapper): JsonNode = {
     val owner  = str(args, "owner")
     val repo   = str(args, "repo")
-    val number = int(args, "number")
+    val number = positiveInt(args, "number")
     val reason = strOpt(args, "reason")
 
     implicit val session = blockingSession(request)
@@ -210,13 +212,13 @@ class ReopenPullRequestTool extends ToolDef with PrService {
     required = Seq("owner", "repo", "number"),
     "owner"  -> strNode(mapper, "Repository owner"),
     "repo"   -> strNode(mapper, "Repository name"),
-    "number" -> intNode(mapper, "Pull request number")
+    "number" -> positiveIntNode(mapper, "Pull request number")
   )
 
   def execute(args: JsonNode, account: Account, request: HttpServletRequest, mapper: ObjectMapper): JsonNode = {
     val owner  = str(args, "owner")
     val repo   = str(args, "repo")
-    val number = int(args, "number")
+    val number = positiveInt(args, "number")
 
     implicit val session = blockingSession(request)
     requireRepositoryWrite(owner, repo, account)
@@ -243,13 +245,13 @@ class GetPrDiffTool extends ToolDef with PrService {
     required = Seq("owner", "repo", "number"),
     "owner"  -> strNode(mapper, "Repository owner"),
     "repo"   -> strNode(mapper, "Repository name"),
-    "number" -> intNode(mapper, "Pull request number")
+    "number" -> positiveIntNode(mapper, "Pull request number")
   )
 
   def execute(args: JsonNode, account: Account, request: HttpServletRequest, mapper: ObjectMapper): JsonNode = {
     val owner  = str(args, "owner")
     val repo   = str(args, "repo")
-    val number = int(args, "number")
+    val number = positiveInt(args, "number")
 
     implicit val session = blockingSession(request)
     requireRepositoryRead(owner, repo, account)

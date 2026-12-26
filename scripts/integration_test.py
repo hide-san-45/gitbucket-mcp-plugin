@@ -802,6 +802,76 @@ def run_all_tests(base_url: str, mcp_url: str, auth: str, fixtures: dict):
         resp = tool_call(mcp_url, auth, "get_issue", {"owner": owner, "repo": repo, "number": 99999})
         assert "error" in resp, "Expected error for non-existent issue"
 
+    def test_boundary_values():
+        at_one = assert_json(tool_call(mcp_url, auth, "list_issues", {
+            "owner": owner, "repo": repo, "state": "all", "limit": 1,
+        }))
+        assert at_one["count"] <= 1, f"limit=1 returned too many issues: {at_one}"
+
+        at_hundred = assert_json(tool_call(mcp_url, auth, "list_issues", {
+            "owner": owner, "repo": repo, "state": "all", "limit": 100,
+        }))
+        assert at_hundred["count"] <= 100, f"limit=100 exceeded the limit: {at_hundred}"
+
+        above_maximum = assert_json(tool_call(mcp_url, auth, "list_issues", {
+            "owner": owner, "repo": repo, "state": "all", "limit": 101,
+        }))
+        assert above_maximum["count"] <= 100, \
+            f"limit=101 was not capped at 100: {above_maximum}"
+
+        below_minimum = tool_call(mcp_url, auth, "list_issues", {
+            "owner": owner, "repo": repo, "state": "all", "limit": 0,
+        })
+        assert "error" in below_minimum, f"limit=0 should be rejected: {below_minimum}"
+
+        maximum_value = "x" * 200
+        accepted = assert_json(tool_call(mcp_url, auth, "update_issue_custom_fields", {
+            "owner": owner,
+            "repo": repo,
+            "issue_number": issue_no,
+            "custom_fields": {"agent": maximum_value},
+        }))
+        assert accepted["custom_fields"].get("agent") == maximum_value, \
+            f"200-character custom-field value was not accepted: {accepted}"
+
+        too_long = tool_call(mcp_url, auth, "update_issue_custom_fields", {
+            "owner": owner,
+            "repo": repo,
+            "issue_number": issue_no,
+            "custom_fields": {"agent": "x" * 201},
+        })
+        assert "error" in too_long, f"201-character custom-field value should be rejected: {too_long}"
+
+        empty_value = assert_json(tool_call(mcp_url, auth, "update_issue_custom_fields", {
+            "owner": owner,
+            "repo": repo,
+            "issue_number": issue_no,
+            "custom_fields": {"agent": ""},
+        }))
+        assert empty_value["custom_fields"].get("agent") == "", \
+            f"Empty custom-field value was not accepted: {empty_value}"
+
+        invalid_issue_number = tool_call(mcp_url, auth, "get_issue", {
+            "owner": owner, "repo": repo, "number": 0,
+        })
+        assert "error" in invalid_issue_number, \
+            f"issue number 0 should be rejected: {invalid_issue_number}"
+
+        invalid_milestone_title = tool_call(mcp_url, auth, "create_milestone", {
+            "owner": owner, "repo": repo, "title": "   ",
+        })
+        assert "error" in invalid_milestone_title, \
+            f"Whitespace-only milestone title should be rejected: {invalid_milestone_title}"
+
+        invalid_due_date = tool_call(mcp_url, auth, "create_milestone", {
+            "owner": owner,
+            "repo": repo,
+            "title": "Invalid boundary date",
+            "due_date": "2026/12/26",
+        })
+        assert "error" in invalid_due_date, \
+            f"Malformed milestone due_date should be rejected: {invalid_due_date}"
+
     def test_repository_authorization():
         initialized = mcp_call(mcp_url, guest_auth, "initialize", {
             "protocolVersion": "2025-03-26",
@@ -908,6 +978,7 @@ def run_all_tests(base_url: str, mcp_url: str, auth: str, fixtures: dict):
     run_test("add_issue_comment",          test_add_issue_comment)
     run_test("close_issue / reopen_issue", test_close_and_reopen_issue)
     run_test("get_issue (not found)",      test_get_issue_not_found)
+    run_test("boundary values",             test_boundary_values)
 
     print("\n[Milestone tools]")
     run_test("milestone lifecycle", test_milestone_lifecycle)

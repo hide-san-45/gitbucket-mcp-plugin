@@ -57,6 +57,16 @@ trait ToolDef {
     n
   }
 
+  def boundedIntNode(mapper: ObjectMapper, description: String, minimum: Int, maximum: Int): ObjectNode = {
+    val n = intNode(mapper, description)
+    n.put("minimum", minimum)
+    n.put("maximum", maximum)
+    n
+  }
+
+  def positiveIntNode(mapper: ObjectMapper, description: String): ObjectNode =
+    boundedIntNode(mapper, description, 1, Int.MaxValue)
+
   def boolNode(mapper: ObjectMapper, description: String): ObjectNode = {
     val n = mapper.createObjectNode()
     n.put("type", "boolean")
@@ -88,6 +98,12 @@ trait ToolDef {
     Option(args.get(key)).map(_.asInt(-1)).filter(_ >= 0).getOrElse(
       throw new IllegalArgumentException(s"missing or invalid argument: $key")
     )
+
+  def positiveInt(args: JsonNode, key: String): Int = {
+    val value = int(args, key)
+    require(value > 0, s"$key must be positive")
+    value
+  }
 
   def intOpt(args: JsonNode, key: String, default: Int): Int =
     Option(args.get(key)).map(_.asInt(default)).getOrElse(default)

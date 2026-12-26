@@ -45,6 +45,13 @@ class ToolArgParseSpec extends AnyFunSuite with Matchers {
     values shouldBe Set("open", "closed", "all")
   }
 
+  test("list_pull_requests limit has minimum 1 and maximum 100") {
+    val schema = ToolRegistry.find("list_pull_requests", mapper).get.inputSchema(mapper)
+    val limit = schema.get("properties").get("limit")
+    limit.get("minimum").asInt() shouldBe 1
+    limit.get("maximum").asInt() shouldBe 100
+  }
+
   // ── get_pull_request ──────────────────────────────────────────────────────
 
   test("get_pull_request requires owner, repo and number") {
@@ -85,6 +92,13 @@ class ToolArgParseSpec extends AnyFunSuite with Matchers {
     val schema = ToolRegistry.find("list_issues", mapper).get.inputSchema(mapper)
     val state  = schema.get("properties").get("state")
     state.has("enum") shouldBe true
+  }
+
+  test("list_issues limit has minimum 1 and maximum 100") {
+    val schema = ToolRegistry.find("list_issues", mapper).get.inputSchema(mapper)
+    val limit = schema.get("properties").get("limit")
+    limit.get("minimum").asInt() shouldBe 1
+    limit.get("maximum").asInt() shouldBe 100
   }
 
   // ── create_issue ──────────────────────────────────────────────────────────
