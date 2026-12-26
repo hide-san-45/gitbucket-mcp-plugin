@@ -21,6 +21,7 @@ import base64
 import uuid
 import http.cookiejar
 import re
+import html
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
@@ -135,14 +136,67 @@ def api_post(base_url: str, path: str, payload: dict, auth: str) -> tuple[int, d
 def gitbucket_web_session(base_url: str, user: str, password: str):
     cookies = http.cookiejar.CookieJar()
     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cookies))
+    code, signin_body = http_get(f"{base_url}/signin", opener=opener)
+    if code != 200:
+        raise RuntimeError(f"Failed to load GitBucket sign-in page: HTTP {code}")
+    csrf_token = find_gitbucket_csrf_token(signin_body)
+    if csrf_token is None:
+        raise RuntimeError("Failed to find GitBucket CSRF token on sign-in page")
     code, body = http_post(
         f"{base_url}/signin",
-        {"userName": user, "password": password, "hash": ""},
+        {
+            "org.scalatra.CsrfTokenSupport.key": csrf_token,
+            "userName": user,
+            "password": password,
+            "hash": "",
+        },
         opener=opener,
     )
     if not 200 <= code < 300:
         raise RuntimeError(f"GitBucket web sign-in failed: HTTP {code}: {body[:200]}")
     return opener
+
+
+def find_gitbucket_csrf_token(page_body: str) -> str | None:
+    token_match = re.search(
+        r'<meta[^>]+name=["\']csrf-token["\'][^>]+content=["\']([^"\']+)["\']',
+        page_body,
+    )
+    if token_match:
+        return html.unescape(token_match.group(1))
+
+    for input_tag in re.findall(r"<input[^>]+>", page_body, flags=re.IGNORECASE):
+        name_match = re.search(r'name=["\']([^"\']+)["\']', input_tag, flags=re.IGNORECASE)
+        value_match = re.search(r'value=["\']([^"\']*)["\']', input_tag, flags=re.IGNORECASE)
+        if (
+            name_match
+            and value_match
+            and name_match.group(1) == "org.scalatra.CsrfTokenSupport.key"
+        ):
+            return html.unescape(value_match.group(1))
+    return None
+
+
+def gitbucket_web_post(
+    base_url: str,
+    path: str,
+    data: dict,
+    opener,
+    page_path: str = None,
+) -> tuple[int, str]:
+    action_url = f"{base_url}{path}"
+    page_url = f"{base_url}{page_path or path}"
+    code, page_body = http_get(page_url, opener=opener)
+    if code != 200:
+        return code, page_body
+
+    csrf_token = find_gitbucket_csrf_token(page_body)
+    if csrf_token is None:
+        raise RuntimeError(f"Failed to find CSRF token on GitBucket page: {page_url}")
+
+    form = dict(data)
+    form["org.scalatra.CsrfTokenSupport.key"] = csrf_token
+    return http_post(action_url, form, opener=opener)
 
 
 def cleanup_test_repository(
@@ -154,18 +208,24 @@ def cleanup_test_repository(
     opener,
 ):
     for field_id in reversed(field_ids):
-        code, body = http_post(
-            f"{base_url}/{owner}/{repo}/settings/issues/fields/{field_id}/delete",
+        code, body = gitbucket_web_post(
+            base_url,
+            f"/{owner}/{repo}/settings/issues/fields/{field_id}/delete",
             {},
-            opener=opener,
+            opener,
+            page_path=f"/{owner}/{repo}/settings/issues",
         )
         if code != 200:
             raise RuntimeError(
                 f"Failed to delete custom field {field_id} from {repo}: HTTP {code}: {body[:200]}"
             )
 
-    code, body = http_post(
-        f"{base_url}/{owner}/{repo}/settings/delete", {}, opener=opener
+    code, body = gitbucket_web_post(
+        base_url,
+        f"/{owner}/{repo}/settings/delete",
+        {},
+        opener,
+        page_path=f"/{owner}/{repo}/settings",
     )
     if not 200 <= code < 300:
         raise RuntimeError(f"Failed to delete test repository {repo}: HTTP {code}: {body[:200]}")
@@ -197,8 +257,9 @@ def create_test_fixtures(base_url: str, user: str, password: str, opener) -> dic
         print(f"  Repo {repo_name} created (HTTP {code}).")
 
         for field_name in INITIAL_CUSTOM_FIELDS:
-            code, body = http_post(
-                f"{base_url}/{user}/{repo_name}/settings/issues/fields/new",
+            code, body = gitbucket_web_post(
+                base_url,
+                f"/{user}/{repo_name}/settings/issues/fields/new",
                 {
                     "fieldName": field_name,
                     "fieldType": "string",
@@ -206,7 +267,8 @@ def create_test_fixtures(base_url: str, user: str, password: str, opener) -> dic
                     "enableForIssues": "true",
                     "enableForPullRequests": "false",
                 },
-                opener=opener,
+                opener,
+                page_path=f"/{user}/{repo_name}/settings/issues",
             )
             field_id_match = re.search(r'id="field-row-(\d+)"', body)
             if code == 200 and field_id_match:
@@ -247,10 +309,43 @@ def create_test_fixtures(base_url: str, user: str, password: str, opener) -> dic
 
 
 _rpc_id = 0
+_mcp_session_id = None
+_mcp_protocol_version = None
+
+
+def mcp_post(
+    mcp_url: str,
+    auth: str,
+    payload: str,
+    include_session: bool = True,
+) -> tuple[int, str, dict]:
+    global _mcp_session_id
+
+    req = urllib.request.Request(
+        mcp_url,
+        data=payload.encode(),
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": auth,
+        },
+    )
+    if include_session and _mcp_session_id:
+        req.add_header("Mcp-Session-Id", _mcp_session_id)
+    if include_session and _mcp_protocol_version:
+        req.add_header("MCP-Protocol-Version", _mcp_protocol_version)
+
+    try:
+        with urllib.request.urlopen(req) as resp:
+            headers = dict(resp.headers.items())
+            return resp.status, resp.read().decode(), headers
+    except urllib.error.HTTPError as e:
+        headers = dict(e.headers.items())
+        return e.code, e.read().decode(), headers
 
 
 def mcp_call(mcp_url: str, auth: str, method: str, params: dict = None) -> dict:
-    global _rpc_id
+    global _rpc_id, _mcp_session_id, _mcp_protocol_version
     _rpc_id += 1
     payload = json.dumps({
         "jsonrpc": "2.0",
@@ -258,13 +353,33 @@ def mcp_call(mcp_url: str, auth: str, method: str, params: dict = None) -> dict:
         "params": params or {},
         "id": _rpc_id,
     })
-    code, body = http_post(mcp_url, payload, auth=auth)
+    is_initialize = method == "initialize"
+    code, body, headers = mcp_post(
+        mcp_url,
+        auth,
+        payload,
+        include_session=not is_initialize,
+    )
+    session_id = headers.get("Mcp-Session-Id") or headers.get("mcp-session-id")
+    if session_id:
+        _mcp_session_id = session_id
     if code != 200:
+        try:
+            http_error = json.loads(body)
+            if isinstance(http_error, dict) and "error" in http_error:
+                return http_error
+        except Exception:
+            pass
         return {"error": {"code": code, "message": body[:200]}}
     try:
-        return json.loads(body)
+        response = json.loads(body)
     except Exception as e:
         return {"error": {"code": -1, "message": str(e)}}
+    if is_initialize:
+        negotiated = response.get("result", {}).get("protocolVersion")
+        if negotiated:
+            _mcp_protocol_version = negotiated
+    return response
 
 
 def mcp_notify(mcp_url: str, auth: str, method: str, params: dict = None) -> tuple[int, str]:
@@ -273,7 +388,8 @@ def mcp_notify(mcp_url: str, auth: str, method: str, params: dict = None) -> tup
         "method": method,
         "params": params or {},
     })
-    return http_post(mcp_url, payload, auth=auth)
+    code, body, _ = mcp_post(mcp_url, auth, payload)
+    return code, body
 
 
 def tool_call(mcp_url: str, auth: str, name: str, arguments: dict = None) -> dict:
@@ -676,6 +792,14 @@ def main():
     try:
         web_opener = gitbucket_web_session(base_url, args.user, args.password)
         fixtures = create_test_fixtures(base_url, args.user, args.password, web_opener)
+        initialize = mcp_call(mcp_url, auth, "initialize", {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": {"name": "integration-test", "version": "0.0.1"},
+        })
+        assert_ok(initialize)
+        code, _ = mcp_notify(mcp_url, auth, "notifications/initialized", {})
+        assert code == 202, f"Initialized notification failed: HTTP {code}"
         initial = assert_json(tool_call(mcp_url, auth, "update_issue_custom_fields", {
             "owner": fixtures["owner"],
             "repo": fixtures["repo"],
