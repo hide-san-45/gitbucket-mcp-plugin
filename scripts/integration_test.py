@@ -813,11 +813,12 @@ def run_all_tests(base_url: str, mcp_url: str, auth: str, fixtures: dict):
         }))
         assert at_hundred["count"] <= 100, f"limit=100 exceeded the limit: {at_hundred}"
 
-        above_maximum = assert_json(tool_call(mcp_url, auth, "list_issues", {
+        above_maximum = tool_call(mcp_url, auth, "list_issues", {
             "owner": owner, "repo": repo, "state": "all", "limit": 101,
-        }))
-        assert above_maximum["count"] <= 100, \
-            f"limit=101 was not capped at 100: {above_maximum}"
+        })
+        assert "error" in above_maximum, f"limit=101 should be rejected: {above_maximum}"
+        assert above_maximum["error"]["code"] == -32602, \
+            f"limit=101 should return InvalidParams: {above_maximum}"
 
         below_minimum = tool_call(mcp_url, auth, "list_issues", {
             "owner": owner, "repo": repo, "state": "all", "limit": 0,

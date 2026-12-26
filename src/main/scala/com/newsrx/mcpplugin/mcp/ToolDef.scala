@@ -34,6 +34,7 @@ trait ToolDef {
   ): ObjectNode = {
     val s = mapper.createObjectNode()
     s.put("type", "object")
+    s.put("additionalProperties", false)
     val propsNode = mapper.createObjectNode()
     props.foreach { case (name, node) => propsNode.set[ObjectNode](name, node) }
     s.set[ObjectNode]("properties", propsNode)
@@ -86,18 +87,39 @@ trait ToolDef {
 
   // ── Argument accessors ────────────────────────────────────────────────────
 
-  def str(args: JsonNode, key: String): String =
-    Option(args.get(key)).map(_.asText("")).getOrElse(
+  def str(args: JsonNode, key: String): String = {
+    val value = Option(args).flatMap(a => Option(a.get(key))).getOrElse(
       throw new IllegalArgumentException(s"missing required argument: $key")
     )
+    if (!value.isTextual) {
+      throw new IllegalArgumentException(s"$key must be a string")
+    }
+    value.asText()
+  }
 
   def strOpt(args: JsonNode, key: String): Option[String] =
-    Option(args.get(key)).map(_.asText("")).filter(_.nonEmpty)
+    Option(args).flatMap(a => Option(a.get(key))) match {
+      case None => None
+      case Some(value) if value.isNull => throw new IllegalArgumentException(s"$key must be a string")
+      case Some(value) if !value.isTextual => throw new IllegalArgumentException(s"$key must be a string")
+      case Some(value) =>
+        val text = value.asText()
+        if (text.isEmpty) None else Some(text)
+    }
 
-  def int(args: JsonNode, key: String): Int =
-    Option(args.get(key)).map(_.asInt(-1)).filter(_ >= 0).getOrElse(
+  def int(args: JsonNode, key: String): Int = {
+    val value = Option(args).flatMap(a => Option(a.get(key))).getOrElse(
       throw new IllegalArgumentException(s"missing or invalid argument: $key")
     )
+    if (!value.isIntegralNumber || !value.canConvertToInt()) {
+      throw new IllegalArgumentException(s"$key must be an integer")
+    }
+    val result = value.intValue()
+    if (result < 0) {
+      throw new IllegalArgumentException(s"$key must not be negative")
+    }
+    result
+  }
 
   def positiveInt(args: JsonNode, key: String): Int = {
     val value = int(args, key)
@@ -106,10 +128,104 @@ trait ToolDef {
   }
 
   def intOpt(args: JsonNode, key: String, default: Int): Int =
-    Option(args.get(key)).map(_.asInt(default)).getOrElse(default)
+    Option(args).flatMap(a => Option(a.get(key))) match {
+      case None => default
+      case Some(value) if value.isIntegralNumber && value.canConvertToInt() => value.intValue()
+      case Some(_) => throw new IllegalArgumentException(s"$key must be an integer")
+    }
 
   def bool(args: JsonNode, key: String, default: Boolean = false): Boolean =
-    Option(args.get(key)).map(_.asBoolean(default)).getOrElse(default)
+    Option(args).flatMap(a => Option(a.get(key))) match {
+      case None => default
+      case Some(value) if value.isBoolean => value.booleanValue()
+      case Some(_) => throw new IllegalArgumentException(s"$key must be a boolean")
+    }
+
+  /** Validate tool arguments exactly against the tool's JSON Schema. */
+  def validateArguments(args: JsonNode, mapper: ObjectMapper): Unit = {
+    if (args == null || !args.isObject) {
+      throw new IllegalArgumentException("arguments must be an object")
+    }
+
+    val schema = inputSchema(mapper)
+    val requiredNames = scala.collection.mutable.Set.empty[String]
+    Option(schema.get("required")).filter(_.isArray).foreach { required =>
+      (0 until required.size()).foreach(i => requiredNames += required.get(i).asText())
+    }
+    requiredNames.foreach { key =>
+      if (!args.has(key) || args.get(key).isNull) {
+        throw new IllegalArgumentException(s"missing required argument: $key")
+      }
+    }
+
+    val properties = Option(schema.get("properties")).filter(_.isObject)
+    val additionalProperties = Option(schema.get("additionalProperties"))
+    val fields = args.fields()
+    while (fields.hasNext) {
+      val field = fields.next()
+      val key = field.getKey
+      val value = field.getValue
+      val property = properties.flatMap(p => Option(p.get(key)))
+      if (property.isEmpty) {
+        additionalProperties match {
+          case Some(additional) if additional.isObject =>
+            validateProperty(key, value, additional)
+          case Some(additional) if additional.isBoolean && !additional.booleanValue() =>
+            throw new IllegalArgumentException(s"unsupported argument: $key")
+          case None =>
+            throw new IllegalArgumentException(s"unsupported argument: $key")
+          case _ =>
+        }
+      } else {
+        validateProperty(key, value, property.get)
+      }
+    }
+  }
+
+  private def validateProperty(key: String, value: JsonNode, property: JsonNode): Unit = {
+    val typeName = Option(property.get("type")).map(_.asText()).getOrElse("")
+    typeName match {
+      case "string" if !value.isTextual =>
+        throw new IllegalArgumentException(s"$key must be a string")
+      case "integer" if !value.isIntegralNumber || !value.canConvertToInt() =>
+        throw new IllegalArgumentException(s"$key must be an integer")
+      case "boolean" if !value.isBoolean =>
+        throw new IllegalArgumentException(s"$key must be a boolean")
+      case "object" if !value.isObject =>
+        throw new IllegalArgumentException(s"$key must be an object")
+      case "array" if !value.isArray =>
+        throw new IllegalArgumentException(s"$key must be an array")
+      case "integer" =>
+        val number = value.intValue()
+        Option(property.get("minimum")).filter(_.isIntegralNumber).foreach { minimum =>
+          if (number < minimum.intValue()) {
+            throw new IllegalArgumentException(s"$key must be at least ${minimum.intValue()}")
+          }
+        }
+        Option(property.get("maximum")).filter(_.isIntegralNumber).foreach { maximum =>
+          if (number > maximum.intValue()) {
+            throw new IllegalArgumentException(s"$key must be at most ${maximum.intValue()}")
+          }
+        }
+      case "string" =>
+        Option(property.get("enum")).filter(_.isArray).foreach { enumValues =>
+          val allowed = (0 until enumValues.size).exists(i => enumValues.get(i).isTextual &&
+            enumValues.get(i).asText() == value.asText())
+          if (!allowed) throw new IllegalArgumentException(s"unsupported $key: ${value.asText()}")
+        }
+      case _ =>
+    }
+
+    if (typeName == "object" && property.has("additionalProperties") &&
+        property.get("additionalProperties").isObject) {
+      val itemSchema = property.get("additionalProperties")
+      val entries = value.fields()
+      while (entries.hasNext) {
+        val entry = entries.next()
+        validateProperty(s"$key.${entry.getKey}", entry.getValue, itemSchema)
+      }
+    }
+  }
 
   // ── Result helpers ────────────────────────────────────────────────────────
 

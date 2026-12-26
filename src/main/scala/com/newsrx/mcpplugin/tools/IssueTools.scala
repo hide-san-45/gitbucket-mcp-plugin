@@ -205,8 +205,9 @@ class ListIssuesTool extends ToolDef with IssueService {
     val repo  = str(args, "repo")
     val state = strOpt(args, "state").getOrElse("open")
     val limit = intOpt(args, "limit", 30)
-    require(limit >= 1, "limit must be at least 1")
-    val effectiveLimit = math.min(limit, 100)
+    require(Set("open", "closed", "all").contains(state), s"invalid issue state: $state")
+    require(limit >= 1 && limit <= 100, "limit must be between 1 and 100")
+    val effectiveLimit = limit
 
     implicit val session = blockingSession(request)
     requireRepositoryRead(owner, repo, account)

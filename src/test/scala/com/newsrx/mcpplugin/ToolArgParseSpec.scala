@@ -52,6 +52,32 @@ class ToolArgParseSpec extends AnyFunSuite with Matchers {
     limit.get("maximum").asInt() shouldBe 100
   }
 
+  test("list_pull_requests rejects negative and excessive limits") {
+    val tool = ToolRegistry.find("list_pull_requests", mapper).get
+    an[IllegalArgumentException] should be thrownBy
+      tool.validateArguments(mapper.readTree("""{"owner":"alice","repo":"repo","limit":-1}"""), mapper)
+    an[IllegalArgumentException] should be thrownBy
+      tool.validateArguments(mapper.readTree("""{"owner":"alice","repo":"repo","limit":101}"""), mapper)
+  }
+
+  test("list_pull_requests rejects numeric string limits") {
+    val tool = ToolRegistry.find("list_pull_requests", mapper).get
+    an[IllegalArgumentException] should be thrownBy
+      tool.validateArguments(mapper.readTree("""{"owner":"alice","repo":"repo","limit":"30"}"""), mapper)
+  }
+
+  test("list_pull_requests rejects unsupported state values") {
+    val tool = ToolRegistry.find("list_pull_requests", mapper).get
+    an[IllegalArgumentException] should be thrownBy
+      tool.validateArguments(mapper.readTree("""{"owner":"alice","repo":"repo","state":"merged"}"""), mapper)
+  }
+
+  test("list_pull_requests rejects numbers for string arguments") {
+    val tool = ToolRegistry.find("list_pull_requests", mapper).get
+    an[IllegalArgumentException] should be thrownBy
+      tool.validateArguments(mapper.readTree("""{"owner":123,"repo":"repo"}"""), mapper)
+  }
+
   // ── get_pull_request ──────────────────────────────────────────────────────
 
   test("get_pull_request requires owner, repo and number") {

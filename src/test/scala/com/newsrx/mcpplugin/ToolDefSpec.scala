@@ -181,6 +181,16 @@ class ToolDefSpec extends AnyFunSuite with Matchers {
     TestTool.strOpt(args, "state") shouldBe Some("open")
   }
 
+  test("str() rejects numbers") {
+    val args = mapper.readTree("""{"owner":123}""")
+    an[IllegalArgumentException] should be thrownBy TestTool.str(args, "owner")
+  }
+
+  test("strOpt() rejects booleans and numbers") {
+    val args = mapper.readTree("""{"state":false}""")
+    an[IllegalArgumentException] should be thrownBy TestTool.strOpt(args, "state")
+  }
+
   test("int() extracts integer argument") {
     val args = mapper.readTree("""{"number":5}""")
     TestTool.int(args, "number") shouldBe 5
@@ -189,6 +199,26 @@ class ToolDefSpec extends AnyFunSuite with Matchers {
   test("int() throws when argument is missing") {
     val args = mapper.readTree("{}")
     an[IllegalArgumentException] should be thrownBy TestTool.int(args, "number")
+  }
+
+  test("int() rejects numeric strings") {
+    val args = mapper.readTree("""{"number":"5"}""")
+    an[IllegalArgumentException] should be thrownBy TestTool.int(args, "number")
+  }
+
+  test("int() rejects floating-point numbers") {
+    val args = mapper.readTree("""{"number":5.5}""")
+    an[IllegalArgumentException] should be thrownBy TestTool.int(args, "number")
+  }
+
+  test("int() rejects negative values") {
+    val args = mapper.readTree("""{"number":-1}""")
+    an[IllegalArgumentException] should be thrownBy TestTool.int(args, "number")
+  }
+
+  test("intOpt() rejects numeric strings") {
+    val args = mapper.readTree("""{"limit":"30"}""")
+    an[IllegalArgumentException] should be thrownBy TestTool.intOpt(args, "limit", 30)
   }
 
   test("intOpt() returns default when argument is absent") {
@@ -204,6 +234,26 @@ class ToolDefSpec extends AnyFunSuite with Matchers {
   test("bool() reads true correctly") {
     val args = mapper.readTree("""{"flag":true}""")
     TestTool.bool(args, "flag") shouldBe true
+  }
+
+  test("bool() rejects string values") {
+    val args = mapper.readTree("""{"flag":"true"}""")
+    an[IllegalArgumentException] should be thrownBy TestTool.bool(args, "flag")
+  }
+
+  test("validateArguments rejects a non-object arguments node") {
+    val args = mapper.readTree("""[]""")
+    an[IllegalArgumentException] should be thrownBy TestTool.validateArguments(args, mapper)
+  }
+
+  test("validateArguments rejects missing required fields") {
+    val args = mapper.readTree("""{}""")
+    an[IllegalArgumentException] should be thrownBy TestTool.validateArguments(args, mapper)
+  }
+
+  test("validateArguments rejects unsupported properties") {
+    val args = mapper.readTree("""{"x":"ok","unknown":true}""")
+    an[IllegalArgumentException] should be thrownBy TestTool.validateArguments(args, mapper)
   }
 
   test("textContent wraps string in MCP content array") {

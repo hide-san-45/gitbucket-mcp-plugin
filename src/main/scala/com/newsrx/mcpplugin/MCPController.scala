@@ -281,6 +281,7 @@ class MCPController
       case Some(tool) =>
         val args = Option(params.get("arguments")).getOrElse(mapper.createObjectNode())
         try {
+          tool.validateArguments(args, mapper)
           val result = tool.execute(args, account, request, mapper)
           JsonRpc.successResponse(mapper, req.id, result)
         } catch {
