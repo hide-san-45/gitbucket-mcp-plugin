@@ -140,30 +140,25 @@ def gitbucket_web_session(base_url: str, user: str, password: str):
     if code != 200:
         raise RuntimeError(f"Failed to load GitBucket sign-in page: HTTP {code}")
     csrf_token = find_gitbucket_csrf_token(signin_body)
-    if csrf_token is None:
-        raise RuntimeError("Failed to find GitBucket CSRF token on sign-in page")
-    code, body = http_post(
-        f"{base_url}/signin",
-        {
-            "org.scalatra.CsrfTokenSupport.key": csrf_token,
-            "userName": user,
-            "password": password,
-            "hash": "",
-        },
-        opener=opener,
-    )
+    form = {
+        "userName": user,
+        "password": password,
+        "hash": "",
+    }
+    if csrf_token is not None:
+        form["org.scalatra.CsrfTokenSupport.key"] = csrf_token
+    code, body = http_post(f"{base_url}/signin", form, opener=opener)
     if not 200 <= code < 300:
         raise RuntimeError(f"GitBucket web sign-in failed: HTTP {code}: {body[:200]}")
     return opener
 
 
 def find_gitbucket_csrf_token(page_body: str) -> str | None:
-    token_match = re.search(
-        r'<meta[^>]+name=["\']csrf-token["\'][^>]+content=["\']([^"\']+)["\']',
-        page_body,
-    )
-    if token_match:
-        return html.unescape(token_match.group(1))
+    for meta_tag in re.findall(r"<meta[^>]+>", page_body, flags=re.IGNORECASE):
+        name_match = re.search(r'name=["\']([^"\']+)["\']', meta_tag, flags=re.IGNORECASE)
+        content_match = re.search(r'content=["\']([^"\']+)["\']', meta_tag, flags=re.IGNORECASE)
+        if name_match and content_match and name_match.group(1) == "csrf-token":
+            return html.unescape(content_match.group(1))
 
     for input_tag in re.findall(r"<input[^>]+>", page_body, flags=re.IGNORECASE):
         name_match = re.search(r'name=["\']([^"\']+)["\']', input_tag, flags=re.IGNORECASE)
@@ -191,11 +186,9 @@ def gitbucket_web_post(
         return code, page_body
 
     csrf_token = find_gitbucket_csrf_token(page_body)
-    if csrf_token is None:
-        raise RuntimeError(f"Failed to find CSRF token on GitBucket page: {page_url}")
-
     form = dict(data)
-    form["org.scalatra.CsrfTokenSupport.key"] = csrf_token
+    if csrf_token is not None:
+        form["org.scalatra.CsrfTokenSupport.key"] = csrf_token
     return http_post(action_url, form, opener=opener)
 
 
