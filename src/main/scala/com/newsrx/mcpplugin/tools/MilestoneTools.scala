@@ -4,14 +4,19 @@ import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 import com.fasterxml.jackson.databind.node.ObjectNode
 import com.newsrx.mcpplugin.mcp.ToolDef
 import gitbucket.core.model.{Account, Milestone}
-import gitbucket.core.service.MilestonesService
+import gitbucket.core.service.{AccountService, MilestonesService, RepositoryService}
 import javax.servlet.http.HttpServletRequest
 
 import java.time.format.DateTimeParseException
 import java.time.{Instant, LocalDate, OffsetDateTime, ZoneOffset}
 import java.util.Date
 
-private[tools] trait MilestoneService extends MilestonesService with SessionSupport
+private[tools] trait MilestoneService
+    extends MilestonesService
+    with RepositoryService
+    with AccountService
+    with SessionSupport
+    with RepositoryAuthorization
 
 private[tools] object MilestoneJson {
   def node(mapper: ObjectMapper, milestone: Milestone, openIssues: Int, closedIssues: Int): ObjectNode = {
@@ -71,6 +76,7 @@ class GetMilestoneTool extends ToolDef with MilestoneService {
     require(number > 0, "number must be positive")
 
     implicit val session = blockingSession(request)
+    requireRepositoryRead(owner, repo, account)
 
     val entry = getMilestonesWithIssueCount(owner, repo).find(_._1.milestoneId == number)
       .getOrElse(throw new NoSuchElementException(s"milestone #$number not found in $owner/$repo"))
@@ -97,6 +103,7 @@ class ListMilestonesTool extends ToolDef with MilestoneService {
     require(Set("open", "closed", "all").contains(state), s"invalid milestone state: $state")
 
     implicit val session = blockingSession(request)
+    requireRepositoryRead(owner, repo, account)
 
     val milestones = getMilestonesWithIssueCount(owner, repo).filter { entry =>
       val isClosed = entry._1.closedDate.isDefined
@@ -142,6 +149,7 @@ class CreateMilestoneTool extends ToolDef with MilestoneService {
     val dueDate = strOpt(args, "due_date").map(MilestoneJson.parseDueDate)
 
     implicit val session = blockingSession(request)
+    requireRepositoryWrite(owner, repo, account)
 
     val number = createMilestone(owner, repo, title, description, dueDate)
     val entry = getMilestonesWithIssueCount(owner, repo).find(_._1.milestoneId == number)
@@ -178,6 +186,7 @@ class UpdateMilestoneTool extends ToolDef with MilestoneService {
     }
 
     implicit val session = blockingSession(request)
+    requireRepositoryWrite(owner, repo, account)
 
     val current = getMilestone(owner, repo, number)
       .getOrElse(throw new NoSuchElementException(s"milestone #$number not found in $owner/$repo"))

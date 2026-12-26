@@ -22,6 +22,7 @@ private[tools] trait IssueService
     with PrioritiesService
     with MilestonesService
     with SessionSupport
+    with RepositoryAuthorization
 
 private[tools] object IssueJson {
   def issueNode(
@@ -206,6 +207,7 @@ class ListIssuesTool extends ToolDef with IssueService {
     val limit = math.min(intOpt(args, "limit", 30), 100)
 
     implicit val session = blockingSession(request)
+    requireRepositoryRead(owner, repo, account)
 
     val condition = new IssueSearchCondition(
       labels = Set.empty, milestone = None, priority = None,
@@ -259,6 +261,7 @@ class GetIssueTool extends ToolDef with IssueService {
     val number = int(args, "number")
 
     implicit val session = blockingSession(request)
+    requireRepositoryRead(owner, repo, account)
 
     getIssue(owner, repo, number.toString) match {
       case None =>
@@ -313,14 +316,7 @@ class UpdateIssueCustomFieldsTool extends ToolDef with IssueService {
     val requested   = IssueCustomFieldValues.requested(args)
 
     implicit val session = blockingSession(request)
-
-    getRepository(owner, repo) match {
-      case None =>
-        throw new NoSuchElementException(s"repository $owner/$repo not found")
-      case Some(repository) if !isWritable(repository.repository, Some(account)) =>
-        throw new ToolAuthorizationException(s"write access denied for $owner/$repo")
-      case Some(_) =>
-    }
+    requireRepositoryWrite(owner, repo, account)
 
     val issue = getIssue(owner, repo, issueNumber.toString).getOrElse(
       throw new NoSuchElementException(s"issue #$issueNumber not found in $owner/$repo")
@@ -387,6 +383,7 @@ class CreateIssueTool extends ToolDef with IssueService {
     val body  = strOpt(args, "body")
 
     implicit val session = blockingSession(request)
+    requireRepositoryWrite(owner, repo, account)
 
     val issueId = insertIssue(owner, repo,
       loginUser     = account.userName,
@@ -428,6 +425,7 @@ class CloseIssueTool extends ToolDef with IssueService {
     val reason = strOpt(args, "reason")
 
     implicit val session = blockingSession(request)
+    requireRepositoryWrite(owner, repo, account)
 
     getIssue(owner, repo, number.toString).getOrElse(
       throw new NoSuchElementException(s"issue #$number not found in $owner/$repo")
@@ -460,6 +458,7 @@ class ReopenIssueTool extends ToolDef with IssueService {
     val number = int(args, "number")
 
     implicit val session = blockingSession(request)
+    requireRepositoryWrite(owner, repo, account)
 
     getIssue(owner, repo, number.toString).getOrElse(
       throw new NoSuchElementException(s"issue #$number not found in $owner/$repo")
@@ -494,6 +493,7 @@ class AddIssueCommentTool extends ToolDef with IssueService {
     val body   = str(args, "body")
 
     implicit val session = blockingSession(request)
+    requireRepositoryWrite(owner, repo, account)
 
     getIssue(owner, repo, number.toString).getOrElse(
       throw new NoSuchElementException(s"issue #$number not found in $owner/$repo")

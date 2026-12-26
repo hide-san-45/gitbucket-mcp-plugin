@@ -2,6 +2,7 @@ package com.newsrx.mcpplugin.tools
 
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 import com.fasterxml.jackson.databind.node.ObjectNode
+import com.newsrx.mcpplugin.mcp.ToolAuthorizationException
 import com.newsrx.mcpplugin.mcp.ToolDef
 import gitbucket.core.model.Account
 import gitbucket.core.service.{AccountService, RepositoryService}
@@ -11,6 +12,7 @@ private[tools] trait RepoService
     extends RepositoryService
     with AccountService
     with SessionSupport
+    with RepositoryAuthorization
 
 // ── list_repositories ───────────────────────────────────────────────────────
 
@@ -31,9 +33,12 @@ class ListRepositoriesTool extends ToolDef with RepoService {
 
     implicit val session = blockingSession(request)
 
+    if (account == null) {
+      throw new ToolAuthorizationException("authentication required")
+    }
     val repos = getUserRepositories(owner, withoutForked)
     val arr   = mapper.createArrayNode()
-    repos.foreach { info =>
+    repos.filter(info => isReadable(info.repository, Some(account))).foreach { info =>
       val r = info.repository
       val n = mapper.createObjectNode()
       n.put("name",          r.repositoryName)
@@ -48,7 +53,7 @@ class ListRepositoriesTool extends ToolDef with RepoService {
     }
 
     val root = mapper.createObjectNode()
-    root.put("count", repos.size)
+    root.put("count", arr.size)
     root.set[ObjectNode]("repositories", arr)
     jsonContent(mapper, root)
   }
@@ -72,6 +77,7 @@ class GetRepositoryTool extends ToolDef with RepoService {
     val repo  = str(args, "repo")
 
     implicit val session = blockingSession(request)
+    requireRepositoryRead(owner, repo, account)
 
     getRepository(owner, repo) match {
       case None =>

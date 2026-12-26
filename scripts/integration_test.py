@@ -133,6 +133,28 @@ def api_post(base_url: str, path: str, payload: dict, auth: str) -> tuple[int, d
         return code, {}
 
 
+def api_put(base_url: str, path: str, payload: dict, auth: str) -> tuple[int, dict]:
+    req = urllib.request.Request(
+        f"{base_url}/api/v3{path}",
+        data=json.dumps(payload).encode(),
+        method="PUT",
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": auth,
+        },
+    )
+    try:
+        with urllib.request.urlopen(req) as resp:
+            body = resp.read().decode()
+            return resp.status, json.loads(body) if body else {}
+    except urllib.error.HTTPError as e:
+        body = e.read().decode()
+        try:
+            return e.code, json.loads(body)
+        except Exception:
+            return e.code, {}
+
+
 def gitbucket_web_session(base_url: str, user: str, password: str):
     cookies = http.cookiejar.CookieJar()
     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cookies))
@@ -234,10 +256,26 @@ def create_test_fixtures(base_url: str, user: str, password: str, opener) -> dic
     auth = basic_auth(user, password)
     print("  Creating test fixtures ...")
     repo_name = f"mcp-test-{uuid.uuid4().hex[:12]}"
+    private_repo_name = f"mcp-private-{uuid.uuid4().hex[:12]}"
+    guest_user = f"mcp_guest_{uuid.uuid4().hex[:8]}"
+    guest_password = "mcp-test-password"
     repo_created = False
+    private_repo_created = False
     custom_field_ids = []
 
     try:
+        code, guest = api_post(base_url, "/admin/users", {
+            "login": guest_user,
+            "password": guest_password,
+            "email": f"{guest_user}@example.com",
+            "fullName": "MCP Integration Guest",
+            "isAdmin": False,
+            "description": "Read-only integration test account",
+            "url": None,
+        }, auth)
+        if code not in (200, 201):
+            raise RuntimeError(f"Failed to create guest user {guest_user}: HTTP {code}: {guest}")
+
         code, _ = api_post(base_url, "/user/repos", {
             "name": repo_name,
             "description": "Temporary integration test repository",
@@ -248,6 +286,27 @@ def create_test_fixtures(base_url: str, user: str, password: str, opener) -> dic
             raise RuntimeError(f"Failed to create repository {repo_name}: HTTP {code}")
         repo_created = True
         print(f"  Repo {repo_name} created (HTTP {code}).")
+
+        code, _ = api_put(
+            base_url,
+            f"/repos/{user}/{repo_name}/collaborators/{guest_user}",
+            {"permission": "pull"},
+            auth,
+        )
+        if not 200 <= code < 300:
+            raise RuntimeError(
+                f"Failed to add read-only collaborator {guest_user}: HTTP {code}"
+            )
+
+        code, _ = api_post(base_url, "/user/repos", {
+            "name": private_repo_name,
+            "description": "Private integration test repository",
+            "private": True,
+            "auto_init": True,
+        }, auth)
+        if code not in (200, 201):
+            raise RuntimeError(f"Failed to create private repository {private_repo_name}: HTTP {code}")
+        private_repo_created = True
 
         for field_name in INITIAL_CUSTOM_FIELDS:
             code, body = gitbucket_web_post(
@@ -286,12 +345,22 @@ def create_test_fixtures(base_url: str, user: str, password: str, opener) -> dic
             "issue": issue_number,
             "issue_body": FIXTURE_ISSUE_BODY,
             "custom_field_ids": custom_field_ids,
+            "guest_user": guest_user,
+            "guest_password": guest_password,
+            "private_repo": private_repo_name,
         }
     except Exception as error:
         if repo_created:
             try:
                 cleanup_test_repository(
                     base_url, user, repo_name, auth, custom_field_ids, opener
+                )
+            except RuntimeError as cleanup_error:
+                raise RuntimeError(f"{error}; additionally, {cleanup_error}") from error
+        if private_repo_created:
+            try:
+                cleanup_test_repository(
+                    base_url, user, private_repo_name, auth, [], opener
                 )
             except RuntimeError as cleanup_error:
                 raise RuntimeError(f"{error}; additionally, {cleanup_error}") from error
@@ -435,6 +504,12 @@ def assert_json(response: dict) -> dict:
     return data
 
 
+def assert_authorization_error(response: dict, access: str):
+    assert "error" in response, f"Expected authorization error: {response}"
+    message = response["error"].get("message", "")
+    assert access in message, f"Expected '{access}' authorization error, got: {message}"
+
+
 # ── Tests ─────────────────────────────────────────────────────────────────────
 
 
@@ -443,6 +518,7 @@ def run_all_tests(base_url: str, mcp_url: str, auth: str, fixtures: dict):
     repo = fixtures["repo"]
     issue_no = fixtures["issue"]
     issue_body = fixtures["issue_body"]
+    guest_auth = basic_auth(fixtures["guest_user"], fixtures["guest_password"])
 
     # ── Protocol ──────────────────────────────────────────────────────────────
 
@@ -726,6 +802,92 @@ def run_all_tests(base_url: str, mcp_url: str, auth: str, fixtures: dict):
         resp = tool_call(mcp_url, auth, "get_issue", {"owner": owner, "repo": repo, "number": 99999})
         assert "error" in resp, "Expected error for non-existent issue"
 
+    def test_repository_authorization():
+        initialized = mcp_call(mcp_url, guest_auth, "initialize", {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": {"name": "integration-guest", "version": "0.0.1"},
+        })
+        assert_ok(initialized)
+        code, _ = mcp_notify(mcp_url, guest_auth, "notifications/initialized", {})
+        assert code == 202, f"Guest initialized notification failed: HTTP {code}"
+
+        public_reads = [
+            ("get_repository", {"owner": owner, "repo": repo}),
+            ("list_issues", {"owner": owner, "repo": repo, "state": "all"}),
+            ("get_issue", {"owner": owner, "repo": repo, "number": issue_no}),
+            ("list_milestones", {"owner": owner, "repo": repo, "state": "all"}),
+            ("get_milestone", {"owner": owner, "repo": repo, "number": 99999}),
+            ("list_pull_requests", {"owner": owner, "repo": repo, "state": "all"}),
+            ("get_pull_request", {"owner": owner, "repo": repo, "number": 99999}),
+            ("get_pr_diff", {"owner": owner, "repo": repo, "number": 99999}),
+        ]
+        for name, arguments in public_reads:
+            if name in ("get_milestone", "get_pull_request", "get_pr_diff"):
+                response = tool_call(mcp_url, guest_auth, name, arguments)
+                assert "read access denied" not in str(response), \
+                    f"{name} unexpectedly denied read access: {response}"
+            else:
+                assert_json(tool_call(mcp_url, guest_auth, name, arguments))
+
+        listed = assert_json(tool_call(mcp_url, guest_auth, "list_repositories", {"owner": owner}))
+        listed_names = {item["name"] for item in listed["repositories"]}
+        assert repo in listed_names, f"Public repository missing for guest: {listed}"
+        assert fixtures["private_repo"] not in listed_names, \
+            f"Private repository exposed to guest: {listed}"
+
+        write_calls = [
+            ("create_issue", {"owner": owner, "repo": repo, "title": "must be denied"}),
+            ("update_issue_custom_fields", {
+                "owner": owner, "repo": repo, "issue_number": issue_no,
+                "custom_fields": {"status": "closed"},
+            }),
+            ("close_issue", {"owner": owner, "repo": repo, "number": issue_no}),
+            ("reopen_issue", {"owner": owner, "repo": repo, "number": issue_no}),
+            ("add_issue_comment", {
+                "owner": owner, "repo": repo, "number": issue_no, "body": "must be denied",
+            }),
+            ("create_milestone", {"owner": owner, "repo": repo, "title": "must be denied"}),
+            ("update_milestone", {
+                "owner": owner, "repo": repo, "number": 99999, "title": "must be denied",
+            }),
+            ("add_pr_comment", {
+                "owner": owner, "repo": repo, "number": 99999, "body": "must be denied",
+            }),
+            ("close_pull_request", {"owner": owner, "repo": repo, "number": 99999}),
+            ("reopen_pull_request", {"owner": owner, "repo": repo, "number": 99999}),
+        ]
+        for name, arguments in write_calls:
+            assert_authorization_error(
+                tool_call(mcp_url, guest_auth, name, arguments),
+                "write access denied",
+            )
+
+        private_reads = [
+            ("get_repository", {"owner": owner, "repo": fixtures["private_repo"]}),
+            ("list_issues", {"owner": owner, "repo": fixtures["private_repo"], "state": "all"}),
+            ("get_issue", {"owner": owner, "repo": fixtures["private_repo"], "number": 1}),
+            ("list_milestones", {"owner": owner, "repo": fixtures["private_repo"], "state": "all"}),
+            ("get_milestone", {"owner": owner, "repo": fixtures["private_repo"], "number": 1}),
+            ("list_pull_requests", {"owner": owner, "repo": fixtures["private_repo"], "state": "all"}),
+            ("get_pull_request", {"owner": owner, "repo": fixtures["private_repo"], "number": 1}),
+            ("get_pr_diff", {"owner": owner, "repo": fixtures["private_repo"], "number": 1}),
+        ]
+        for name, arguments in private_reads:
+            assert_authorization_error(
+                tool_call(mcp_url, guest_auth, name, arguments),
+                "read access denied",
+            )
+
+        initialized = mcp_call(mcp_url, auth, "initialize", {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": {"name": "integration-test", "version": "0.0.1"},
+        })
+        assert_ok(initialized)
+        code, _ = mcp_notify(mcp_url, auth, "notifications/initialized", {})
+        assert code == 202, f"Root initialized notification failed: HTTP {code}"
+
     # Run all
     print("\n[Protocol]")
     run_test("initialize",  test_initialize)
@@ -753,6 +915,9 @@ def run_all_tests(base_url: str, mcp_url: str, auth: str, fixtures: dict):
     print("\n[Pull request tools]")
     run_test("list_pull_requests",      test_list_pull_requests)
     run_test("get_pull_request (not found)", test_get_pr_not_found)
+
+    print("\n[Repository authorization]")
+    run_test("read/write and private repository access", test_repository_authorization)
 
     # PR CRUD tools (close/reopen/diff/comment) require a real PR which needs
     # two branches. GitBucket's REST API can create branches and PRs.
@@ -816,6 +981,18 @@ def main():
                 print(f"  Removed temporary repository {fixtures['repo']}.")
             except RuntimeError as cleanup_error:
                 print(f"ERROR: Failed to clean up test fixtures: {cleanup_error}")
+            if fixtures.get("private_repo"):
+                try:
+                    cleanup_test_repository(
+                        base_url,
+                        fixtures["owner"],
+                        fixtures["private_repo"],
+                        auth,
+                        [],
+                        web_opener,
+                    )
+                except RuntimeError as cleanup_error:
+                    print(f"ERROR: Failed to clean up private test fixture: {cleanup_error}")
         sys.exit(1)
 
     try:
@@ -834,6 +1011,19 @@ def main():
         except RuntimeError as e:
             FAILED.append("fixture cleanup")
             print(f"  ERROR fixture cleanup: {e}")
+        try:
+            cleanup_test_repository(
+                base_url,
+                fixtures["owner"],
+                fixtures["private_repo"],
+                auth,
+                [],
+                web_opener,
+            )
+            print(f"  Removed temporary repository {fixtures['private_repo']}.")
+        except RuntimeError as e:
+            FAILED.append("private fixture cleanup")
+            print(f"  ERROR private fixture cleanup: {e}")
 
     total = len(PASSED) + len(FAILED)
     print(f"\n=== Results: {len(PASSED)}/{total} passed ===")
