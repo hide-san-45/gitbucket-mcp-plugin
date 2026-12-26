@@ -197,14 +197,17 @@ class ListIssuesTool extends ToolDef with IssueService {
     "owner" -> strNode(mapper, "Repository owner"),
     "repo"  -> strNode(mapper, "Repository name"),
     "state" -> strEnum(mapper, "Filter by state (default: open)", "open", "closed", "all"),
-    "limit" -> intNode(mapper, "Maximum results (default: 30, max: 100)")
+    "limit" -> boundedIntNode(mapper, "Maximum results (default: 30, minimum: 1, maximum: 100)", 1, 100)
   )
 
   def execute(args: JsonNode, account: Account, request: HttpServletRequest, mapper: ObjectMapper): JsonNode = {
     val owner = str(args, "owner")
     val repo  = str(args, "repo")
     val state = strOpt(args, "state").getOrElse("open")
-    val limit = math.min(intOpt(args, "limit", 30), 100)
+    val limit = intOpt(args, "limit", 30)
+    require(Set("open", "closed", "all").contains(state), s"invalid issue state: $state")
+    require(limit >= 1 && limit <= 100, "limit must be between 1 and 100")
+    val effectiveLimit = limit
 
     implicit val session = blockingSession(request)
     requireRepositoryRead(owner, repo, account)
@@ -216,7 +219,7 @@ class ListIssuesTool extends ToolDef with IssueService {
       visibility = None, groups = Set.empty, others = Nil
     )
 
-    val all = searchIssueByApi(condition, 0, limit, (owner, repo))
+    val all = searchIssueByApi(condition, 0, effectiveLimit, (owner, repo))
     val arr = mapper.createArrayNode()
     all.foreach { t =>
       if (!t._1.isPullRequest) {
@@ -252,13 +255,13 @@ class GetIssueTool extends ToolDef with IssueService {
     required = Seq("owner", "repo", "number"),
     "owner"  -> strNode(mapper, "Repository owner"),
     "repo"   -> strNode(mapper, "Repository name"),
-    "number" -> intNode(mapper, "Issue number")
+    "number" -> positiveIntNode(mapper, "Issue number")
   )
 
   def execute(args: JsonNode, account: Account, request: HttpServletRequest, mapper: ObjectMapper): JsonNode = {
     val owner  = str(args, "owner")
     val repo   = str(args, "repo")
-    val number = int(args, "number")
+    val number = positiveInt(args, "number")
 
     implicit val session = blockingSession(request)
     requireRepositoryRead(owner, repo, account)
@@ -300,7 +303,7 @@ class UpdateIssueCustomFieldsTool extends ToolDef with IssueService {
       required = Seq("owner", "repo", "issue_number", "custom_fields"),
       "owner"         -> strNode(mapper, "Repository owner"),
       "repo"          -> strNode(mapper, "Repository name"),
-      "issue_number"  -> intNode(mapper, "Issue number"),
+      "issue_number"  -> positiveIntNode(mapper, "Issue number"),
       "custom_fields" -> customFieldsNode
     )
   }
@@ -312,7 +315,7 @@ class UpdateIssueCustomFieldsTool extends ToolDef with IssueService {
 
     val owner       = str(args, "owner")
     val repo        = str(args, "repo")
-    val issueNumber = int(args, "issue_number")
+    val issueNumber = positiveInt(args, "issue_number")
     val requested   = IssueCustomFieldValues.requested(args)
 
     implicit val session = blockingSession(request)
@@ -414,14 +417,14 @@ class CloseIssueTool extends ToolDef with IssueService {
     required = Seq("owner", "repo", "number"),
     "owner"  -> strNode(mapper, "Repository owner"),
     "repo"   -> strNode(mapper, "Repository name"),
-    "number" -> intNode(mapper, "Issue number"),
+    "number" -> positiveIntNode(mapper, "Issue number"),
     "reason" -> strNode(mapper, "Optional closing comment")
   )
 
   def execute(args: JsonNode, account: Account, request: HttpServletRequest, mapper: ObjectMapper): JsonNode = {
     val owner  = str(args, "owner")
     val repo   = str(args, "repo")
-    val number = int(args, "number")
+    val number = positiveInt(args, "number")
     val reason = strOpt(args, "reason")
 
     implicit val session = blockingSession(request)
@@ -449,13 +452,13 @@ class ReopenIssueTool extends ToolDef with IssueService {
     required = Seq("owner", "repo", "number"),
     "owner"  -> strNode(mapper, "Repository owner"),
     "repo"   -> strNode(mapper, "Repository name"),
-    "number" -> intNode(mapper, "Issue number")
+    "number" -> positiveIntNode(mapper, "Issue number")
   )
 
   def execute(args: JsonNode, account: Account, request: HttpServletRequest, mapper: ObjectMapper): JsonNode = {
     val owner  = str(args, "owner")
     val repo   = str(args, "repo")
-    val number = int(args, "number")
+    val number = positiveInt(args, "number")
 
     implicit val session = blockingSession(request)
     requireRepositoryWrite(owner, repo, account)
@@ -482,14 +485,14 @@ class AddIssueCommentTool extends ToolDef with IssueService {
     required = Seq("owner", "repo", "number", "body"),
     "owner"  -> strNode(mapper, "Repository owner"),
     "repo"   -> strNode(mapper, "Repository name"),
-    "number" -> intNode(mapper, "Issue number"),
+    "number" -> positiveIntNode(mapper, "Issue number"),
     "body"   -> strNode(mapper, "Comment text (Markdown supported)")
   )
 
   def execute(args: JsonNode, account: Account, request: HttpServletRequest, mapper: ObjectMapper): JsonNode = {
     val owner  = str(args, "owner")
     val repo   = str(args, "repo")
-    val number = int(args, "number")
+    val number = positiveInt(args, "number")
     val body   = str(args, "body")
 
     implicit val session = blockingSession(request)
