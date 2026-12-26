@@ -293,7 +293,7 @@ def create_test_fixtures(base_url: str, user: str, password: str, opener) -> dic
             {"permission": "pull"},
             auth,
         )
-        if code != 204:
+        if not 200 <= code < 300:
             raise RuntimeError(
                 f"Failed to add read-only collaborator {guest_user}: HTTP {code}"
             )
