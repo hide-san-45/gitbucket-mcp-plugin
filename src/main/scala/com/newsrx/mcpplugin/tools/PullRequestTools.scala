@@ -28,6 +28,7 @@ private[tools] trait PrService
     with RequestCache
     with SystemSettingsService
     with SessionSupport
+    with RepositoryAuthorization
 
 private[tools] object PrJson {
   def prNode(mapper: ObjectMapper, issue: Issue, pr: PullRequest): ObjectNode = {
@@ -69,6 +70,7 @@ class ListPullRequestsTool extends ToolDef with PrService {
     val limit = math.min(intOpt(args, "limit", 30), 100)
 
     implicit val session = blockingSession(request)
+    requireRepositoryRead(owner, repo, account)
 
     val condition = new IssueSearchCondition(
       labels = Set.empty, milestone = None, priority = None,
@@ -110,6 +112,7 @@ class GetPullRequestTool extends ToolDef with PrService {
     val number = int(args, "number")
 
     implicit val session = blockingSession(request)
+    requireRepositoryRead(owner, repo, account)
 
     getPullRequest(owner, repo, number) match {
       case None =>
@@ -144,6 +147,7 @@ class AddPrCommentTool extends ToolDef with PrService {
     val body   = str(args, "body")
 
     implicit val session = blockingSession(request)
+    requireRepositoryWrite(owner, repo, account)
 
     getPullRequest(owner, repo, number).getOrElse(
       throw new NoSuchElementException(s"pull request #$number not found in $owner/$repo")
@@ -182,6 +186,7 @@ class ClosePullRequestTool extends ToolDef with PrService {
     val reason = strOpt(args, "reason")
 
     implicit val session = blockingSession(request)
+    requireRepositoryWrite(owner, repo, account)
 
     getPullRequest(owner, repo, number).getOrElse(
       throw new NoSuchElementException(s"pull request #$number not found in $owner/$repo")
@@ -214,6 +219,7 @@ class ReopenPullRequestTool extends ToolDef with PrService {
     val number = int(args, "number")
 
     implicit val session = blockingSession(request)
+    requireRepositoryWrite(owner, repo, account)
 
     getPullRequest(owner, repo, number).getOrElse(
       throw new NoSuchElementException(s"pull request #$number not found in $owner/$repo")
@@ -246,6 +252,7 @@ class GetPrDiffTool extends ToolDef with PrService {
     val number = int(args, "number")
 
     implicit val session = blockingSession(request)
+    requireRepositoryRead(owner, repo, account)
 
     val (_, pr) = getPullRequest(owner, repo, number).getOrElse(
       throw new NoSuchElementException(s"pull request #$number not found in $owner/$repo")
