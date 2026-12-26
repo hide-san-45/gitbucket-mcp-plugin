@@ -133,6 +133,14 @@ def api_post(base_url: str, path: str, payload: dict, auth: str) -> tuple[int, d
         return code, {}
 
 
+def api_get(base_url: str, path: str, auth: str) -> tuple[int, dict]:
+    code, body = http_get(f"{base_url}/api/v3{path}", auth=auth)
+    try:
+        return code, json.loads(body)
+    except Exception:
+        return code, {}
+
+
 def api_put(base_url: str, path: str, payload: dict, auth: str) -> tuple[int, dict]:
     req = urllib.request.Request(
         f"{base_url}/api/v3{path}",
@@ -339,10 +347,47 @@ def create_test_fixtures(base_url: str, user: str, password: str, opener) -> dic
         issue_number = issue["number"]
         print(f"  Issue #{issue_number} created with custom fields.")
 
+        code, branches = api_get(base_url, f"/repos/{user}/{repo_name}/branches", auth)
+        branch_list = branches if code == 200 and isinstance(branches, list) else []
+        if not branch_list:
+            raise RuntimeError(f"Failed to resolve a branch for pull request fixture: HTTP {code}: {branches}")
+
+        code, repository = api_get(base_url, f"/repos/{user}/{repo_name}", auth)
+        default_branch = repository.get("default_branch") if code == 200 else None
+        base_branch = next(
+            (branch for branch in branch_list if branch.get("name") == default_branch),
+            branch_list[0],
+        )
+        default_branch = base_branch.get("name")
+        base_sha = base_branch.get("commit", {}).get("sha")
+
+        if base_sha:
+            head_branch = f"mcp-pr-{uuid.uuid4().hex[:8]}"
+            code, ref = api_post(base_url, f"/repos/{user}/{repo_name}/git/refs", {
+                "ref": f"refs/heads/{head_branch}",
+                "sha": base_sha,
+            }, auth)
+            if code not in (200, 201):
+                raise RuntimeError(f"Failed to create pull request branch: HTTP {code}: {ref}")
+
+            code, pull_request = api_post(base_url, f"/repos/{user}/{repo_name}/pulls", {
+                "title": "MCP pull request target test",
+                "body": "Used to verify issue tools reject pull request numbers",
+                "head": head_branch,
+                "base": default_branch,
+            }, auth)
+            if code not in (200, 201) or not isinstance(pull_request.get("number"), int):
+                raise RuntimeError(f"Failed to create test pull request: HTTP {code}: {pull_request}")
+            pull_request_number = pull_request["number"]
+            print(f"  Pull request #{pull_request_number} created.")
+        else:
+            raise RuntimeError("Failed to resolve the default branch SHA for pull request fixture")
+
         return {
             "repo": repo_name,
             "owner": user,
             "issue": issue_number,
+            "pull_request": pull_request_number,
             "issue_body": FIXTURE_ISSUE_BODY,
             "custom_field_ids": custom_field_ids,
             "guest_user": guest_user,
@@ -517,6 +562,7 @@ def run_all_tests(base_url: str, mcp_url: str, auth: str, fixtures: dict):
     owner = fixtures["owner"]
     repo = fixtures["repo"]
     issue_no = fixtures["issue"]
+    pull_request_no = fixtures["pull_request"]
     issue_body = fixtures["issue_body"]
     guest_auth = basic_auth(fixtures["guest_user"], fixtures["guest_password"])
 
@@ -718,6 +764,25 @@ def run_all_tests(base_url: str, mcp_url: str, auth: str, fixtures: dict):
 
         reopen_resp = tool_call(mcp_url, auth, "reopen_issue", {"owner": owner, "repo": repo, "number": n})
         assert_ok(reopen_resp)
+
+    def test_issue_tools_reject_pull_request_number():
+        def assert_pull_request_target_error(tool_name: str, arguments: dict):
+            response = tool_call(mcp_url, auth, tool_name, arguments)
+            assert "error" in response, f"{tool_name} accepted pull request #{pull_request_no}: {response}"
+            message = response["error"].get("message", "")
+            assert "is a pull request" in message, \
+                f"{tool_name} returned the wrong target error: {message}"
+
+        assert_pull_request_target_error("close_issue", {
+            "owner": owner, "repo": repo, "number": pull_request_no,
+        })
+        assert_pull_request_target_error("reopen_issue", {
+            "owner": owner, "repo": repo, "number": pull_request_no,
+        })
+        assert_pull_request_target_error("add_issue_comment", {
+            "owner": owner, "repo": repo, "number": pull_request_no,
+            "body": "This comment must not be added",
+        })
 
     def test_milestone_lifecycle():
         created = assert_json(tool_call(mcp_url, auth, "create_milestone", {
@@ -978,6 +1043,7 @@ def run_all_tests(base_url: str, mcp_url: str, auth: str, fixtures: dict):
     run_test("create_issue",               test_create_issue)
     run_test("add_issue_comment",          test_add_issue_comment)
     run_test("close_issue / reopen_issue", test_close_and_reopen_issue)
+    run_test("issue tools reject pull request numbers", test_issue_tools_reject_pull_request_number)
     run_test("get_issue (not found)",      test_get_issue_not_found)
     run_test("boundary values",             test_boundary_values)
 
